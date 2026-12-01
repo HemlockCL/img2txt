@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>img2txt · 图片转字符画</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">▓▒░</span>
+      <h1>img2txt</h1>
+      <span class="tagline" data-i18n="tagline">图片转字符画</span>
+    </div>
+    <div class="topbar-right">
+      <span class="privacy" data-i18n="privacy">图片只在你的浏览器里处理，不会上传</span>
+      <button id="langToggle" class="btn ghost" type="button">English</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="panel controls">
+      <section class="group">
+        <label id="dropZone" class="dropzone" tabindex="0">
+          <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" hidden>
+          <img id="preview" alt="" hidden>
+          <span id="dropHint" class="drop-hint">
+            <strong data-i18n="dropTitle">选择图片</strong>
+            <span data-i18n="dropSub">点击、拖拽到这里，或 Ctrl+V 粘贴</span>
+            <span class="formats">JPG · PNG · WebP · BMP</span>
+          </span>
+        </label>
+        <p id="fileMeta" class="meta"></p>
+        <p id="error" class="error" role="alert" hidden></p>
+        <button id="convertBtn" class="btn primary block" type="button" disabled data-i18n="convert">转换</button>
+      </section>
+
+      <section class="group">
+        <h2 data-i18n="widthLabel">宽度（每行字符数）</h2>
+        <div class="segmented" role="radiogroup">
+          <label><input type="radio" name="width" value="60"><span>60</span></label>
+          <label><input type="radio" name="width" value="100" checked><span>100</span></label>
+          <label><input type="radio" name="width" value="150"><span>150</span></label>
+          <label><input type="radio" name="width" value="200"><span>200</span></label>
+        </div>
+      </section>
+
+      <section class="group">
+        <h2 data-i18n="charsetLabel">字符集</h2>
+        <div class="segmented" role="radiogroup">
+          <label><input type="radio" name="charset" value="short" checked><span data-i18n="charsetShort">短阶梯</span></label>
+          <label><input type="radio" name="charset" value="long"><span data-i18n="charsetLong">长阶梯</span></label>
+          <label><input type="radio" name="charset" value="blocks"><span data-i18n="charsetBlocks">方块</span></label>
+        </div>
+        <p id="charsetPreview" class="charset-preview"></p>
+        <p id="blocksNote" class="hint" data-i18n="blocksNote" hidden>部分字体下方块字符可能不等宽，贴到别处时可能错位</p>
+      </section>
+
+      <section class="group">
+        <label class="check">
+          <input id="invert" type="checkbox">
+          <span data-i18n="invert">反转明暗</span>
+        </label>
+        <p class="hint" data-i18n="invertHint">要贴到深色背景的地方时请勾选</p>
+        <label class="check">
+          <input id="dither" type="checkbox">
+          <span data-i18n="dither">抖动</span>
+        </label>
+        <p class="hint" data-i18n="ditherHint">让照片的渐变更平滑，线稿建议关闭</p>
+      </section>
+
+      <section class="group">
+        <div class="group-head">
+          <h2 data-i18n="adjustLabel">调整</h2>
+          <button id="resetBtn" class="btn ghost small" type="button" data-i18n="reset">重置调整</button>
+        </div>
+        <p class="hint" data-i18n="adjustHint">已自动增强对比度，以下在此基础上微调</p>
+        <div class="slider">
+          <label for="brightness" data-i18n="brightness">亮度</label>
+          <output id="brightnessVal">0</output>
+          <input id="brightness" type="range" min="-100" max="100" step="1" value="0">
+        </div>
+        <div class="slider">
+          <label for="contrast" data-i18n="contrast">对比度</label>
+          <output id="contrastVal">0</output>
+          <input id="contrast" type="range" min="-100" max="100" step="1" value="0">
+        </div>
+        <div class="slider">
+          <label for="gamma" data-i18n="gamma">伽马</label>
+          <output id="gammaVal">1.00</output>
+          <input id="gamma" type="range" min="0.2" max="3" step="0.05" value="1">
+        </div>
+        <div class="slider">
+          <label for="sharpen" data-i18n="sharpen">锐化</label>
+          <output id="sharpenVal">0</output>
+          <input id="sharpen" type="range" min="0" max="100" step="1" value="0">
+        </div>
+      </section>
+    </aside>
+
+    <section class="panel output-panel">
+      <div class="toolbar">
+        <span id="dims" class="dims"></span>
+        <div class="toolbar-actions">
+          <button id="copyBtn" class="btn" type="button" disabled data-i18n="copy">复制</button>
+          <button id="downloadBtn" class="btn" type="button" disabled data-i18n="download">下载 .txt</button>
+        </div>
+      </div>
+      <div id="stage" class="stage">
+        <pre id="output" class="output" hidden></pre>
+        <p id="placeholder" class="placeholder"></p>
+      </div>
+    </section>
+  </main>
+
+  <div id="dragOverlay" class="drag-overlay" hidden>
+    <span data-i18n="dropOverlay">松开以加载图片</span>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
