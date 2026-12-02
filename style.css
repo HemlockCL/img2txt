@@ -22,7 +22,6 @@ html, body { height: 100%; margin: 0; }
 body {
   display: flex;
   flex-direction: column;
-  min-width: 900px;
 }
 
 [hidden] { display: none !important; }
@@ -123,6 +122,31 @@ body {
 
 .check { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
 .check input { width: 16px; height: 16px; accent-color: var(--accent); }
+.check:has(input:disabled) { cursor: not-allowed; }
+
+.custom-box { display: flex; flex-direction: column; gap: 6px; }
+.text-input {
+  font-size: 14px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  width: 100%;
+}
+.text-input.mono { font-family: var(--mono); white-space: pre; }
+.text-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.text-input[aria-invalid="true"] { border-color: var(--error); }
+
+.edge-controls { display: flex; flex-direction: column; gap: 8px; margin-top: 2px; }
+.edge-controls.disabled { opacity: .45; }
+
+/* Touch devices have no drag & drop or Ctrl+V. */
+.only-coarse { display: none; }
+@media (pointer: coarse) {
+  .only-fine { display: none; }
+  .only-coarse { display: inline; }
+}
 
 .slider {
   display: grid;
@@ -143,6 +167,7 @@ body {
   background: var(--panel);
   color: var(--ink);
   cursor: pointer;
+  white-space: nowrap;
 }
 .btn:hover:not(:disabled) { border-color: var(--ink); }
 .btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -157,13 +182,29 @@ body {
 .output-panel { display: flex; flex-direction: column; overflow: hidden; }
 .toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 8px 12px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--line);
 }
 .dims { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.toolbar-actions { display: flex; gap: 8px; }
+.toolbar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.view-toggle { margin-left: auto; }
+.view-toggle span { padding: 6px 12px; white-space: nowrap; }
+.png-group { display: inline-flex; gap: 4px; }
+.select {
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+}
+.select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.png-note { margin: 0; padding: 6px 14px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); }
 
 .stage {
   flex: 1;
@@ -187,6 +228,11 @@ body {
 }
 .placeholder { margin: 0; color: var(--muted); font-size: 14px; }
 
+/* "Actual size" view: readable font, scroll both ways. */
+.stage.actual { display: block; overflow: auto; }
+.stage.actual .output { width: max-content; }
+.stage.actual .placeholder { text-align: center; margin-top: 40px; }
+
 /* ---------- Drag overlay ---------- */
 .drag-overlay {
   position: fixed;
@@ -200,4 +246,32 @@ body {
   font-weight: 600;
   pointer-events: none;
   z-index: 10;
+}
+
+/* ---------- Narrow screens: one column, controls above the drawing ---------- */
+@media (max-width: 768px) {
+  html, body { height: auto; }
+  .topbar { flex-wrap: wrap; gap: 6px 12px; padding: 10px 14px; }
+  .brand { flex-wrap: wrap; }
+  .topbar-right { flex: 1 1 100%; justify-content: space-between; gap: 10px; min-width: 0; }
+  .privacy { font-size: 12px; }
+  .layout { display: flex; flex-direction: column; padding: 10px; gap: 10px; }
+  .controls { overflow: visible; }
+  .dropzone { height: 150px; }
+  .output-panel { min-height: 70vh; min-height: 70svh; }
+  .stage { padding: 10px; }
+
+  /* Comfortable tap targets (~44px). */
+  .btn, .select { min-height: 44px; font-size: 14px; }
+  .btn.small { min-height: 36px; }
+  .segmented span { padding: 12px 4px; font-size: 14px; }
+  .view-toggle span { padding: 12px 10px; }
+  .check { min-height: 44px; }
+  .check input { width: 20px; height: 20px; }
+  .slider input { height: 32px; }
+  .text-input { min-height: 44px; font-size: 16px; } /* 16px stops iOS zooming in on focus */
+  .view-toggle { margin-left: 0; }
+  .toolbar-actions { width: 100%; }
+  .toolbar-actions .btn { flex: 1; }
+  .png-group { flex: 1.4; }
 }
