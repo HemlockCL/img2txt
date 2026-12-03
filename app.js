@@ -1,15 +1,10 @@
 'use strict';
 
+const { CHAR_ASPECT, BLOCK_FILLS, computeRows, convertGrid, rampFor, validateRamp, pngLayout } = Img2txtCore;
+
 /* =====================================================================
  * Constants
  * ===================================================================== */
-
-// Every ramp goes from light (index 0, a space) to dark.
-const CHARSETS = {
-  short: ' .:-=+*#%@',
-  long: Array.from('$@B%8&WM#*oahkbdpqwmZO0QLCJUYXzcvunxrjft/\\|()1{}[]?-_+~<>i!lI;:,"^`\'. ').reverse().join(''),
-  blocks: ' ░▒▓█',
-};
 
 const DEFAULTS = {
   width: 100,
@@ -20,12 +15,17 @@ const DEFAULTS = {
   contrast: 0,
   gamma: 1,
   sharpen: 0,
+  customRamp: '',
+  edge: false,
+  edgeThreshold: 40,
+  edgeOnly: false,
 };
 
 const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/bmp', 'image/x-ms-bmp'];
 const MAX_BASE_SIDE = 1600;     // huge images are shrunk to this before anything else
-const CHAR_ASPECT = 0.5;        // a monospace cell is roughly twice as tall as it is wide
-const TRANSPARENT_CUTOFF = 0.05;
+const HEIC_TYPES = ['image/heic', 'image/heif', 'image/heic-sequence', 'image/heif-sequence'];
+const PNG_BASE_FONT = 14;       // px at 1×
+const ACTUAL_FONT_SIZE = 12;    // px in the "actual size" view
 const FONT_STACK = '"Cascadia Mono", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", "Courier New", monospace';
 
 /* =====================================================================
@@ -48,6 +48,24 @@ const STRINGS = {
     charsetLong: '长阶梯',
     charsetBlocks: '方块',
     blocksNote: '部分字体下方块字符可能不等宽，贴到别处时可能错位',
+    charsetCustom: '自定义',
+    customHint: '从浅到深排列，第一个字符一般是空格；透明区域会用第一个字符填充',
+    errRampShort: '至少需要 2 个字符',
+    errRampWide: '全角字符占两格宽，会让画面错位',
+    errRampInvisible: '不能包含制表符、换行、零宽字符或组合附加符',
+    edge: '边缘模式',
+    edgeHint: '在轮廓处用 _ | / \\ 描线，低宽度时轮廓更清楚',
+    edgeThreshold: '边缘阈值',
+    edgeOnly: '仅轮廓',
+    dropSubTouch: '点击选择图片',
+    viewFit: '适应窗口',
+    viewActual: '原始大小',
+    viewLabel: '查看方式',
+    downloadPng: '下载 PNG',
+    pngScaleLabel: 'PNG 清晰度',
+    pngReduced: '图片过大，清晰度已降为 {scale}×',
+    pngTooBig: '图片太大，无法导出 PNG',
+    errHeic: '暂不支持 HEIC，请转换为 JPG 后再试',
     invert: '反转明暗',
     invertHint: '要贴到深色背景的地方时请勾选',
     dither: '抖动',
@@ -85,6 +103,24 @@ const STRINGS = {
     charsetLong: 'Long',
     charsetBlocks: 'Blocks',
     blocksNote: 'Block characters are not equal width in some fonts and may misalign when pasted elsewhere',
+    charsetCustom: 'Custom',
+    customHint: 'Light to dark; the first character is usually a space. Transparent areas use the first character',
+    errRampShort: 'At least 2 characters are needed',
+    errRampWide: 'Full-width characters take two columns and would misalign the drawing',
+    errRampInvisible: 'Tabs, line breaks, zero-width characters and combining marks are not allowed',
+    edge: 'Edge mode',
+    edgeHint: 'Traces outlines with _ | / \\ so shapes stay clear at small widths',
+    edgeThreshold: 'Edge threshold',
+    edgeOnly: 'Outline only',
+    dropSubTouch: 'Tap to choose an image',
+    viewFit: 'Fit',
+    viewActual: 'Actual size',
+    viewLabel: 'View',
+    downloadPng: 'Download PNG',
+    pngScaleLabel: 'PNG resolution',
+    pngReduced: 'Image too large; resolution lowered to {scale}×',
+    pngTooBig: 'The image is too large to export as PNG',
+    errHeic: 'HEIC is not supported yet. Please convert it to JPG and try again',
     invert: 'Invert',
     invertHint: 'Turn on when pasting onto a dark background',
     dither: 'Dithering',
@@ -113,126 +149,6 @@ function t(key, vars) {
   let s = STRINGS[state.lang][key] ?? key;
   if (vars) for (const [k, v] of Object.entries(vars)) s = s.replace(`{${k}}`, v);
   return s;
-}
-
-/* =====================================================================
- * Image processing — pure functions (arrays in, arrays out)
- * ===================================================================== */
-
-function computeRows(srcW, srcH, cols) {
-  return Math.max(1, Math.round(cols * (srcH / srcW) * CHAR_ASPECT));
-}
-
-function clamp(v, lo, hi) {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
-/** Stretch the histogram so the 1st..99th percentile of visible pixels spans 0..255. */
-function autoStretch(gray, alpha) {
-  const hist = new Uint32Array(256);
-  let count = 0;
-  for (let i = 0; i < gray.length; i++) {
-    if (alpha[i] >= 0.5) { hist[clamp(Math.round(gray[i]), 0, 255)]++; count++; }
-  }
-  if (count === 0) return gray.slice();
-  const loTarget = count * 0.01;
-  const hiTarget = count * 0.99;
-  let lo = 0, hi = 255, acc = 0;
-  for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc > loTarget) { lo = v; break; } }
-  acc = 0;
-  for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= hiTarget) { hi = v; break; } }
-  const out = new Float32Array(gray.length);
-  if (hi - lo < 1) { out.set(gray); return out; }
-  const scale = 255 / (hi - lo);
-  for (let i = 0; i < gray.length; i++) out[i] = (gray[i] - lo) * scale;
-  return out;
-}
-
-/** Unsharp mask with a 3×3 blur. amount in 0..1 maps to strength 0..2. */
-function sharpen(gray, cols, rows, amount) {
-  if (amount <= 0) return gray;
-  const k = amount * 2;
-  const out = new Float32Array(gray.length);
-  for (let y = 0; y < rows; y++) {
-    for (let x = 0; x < cols; x++) {
-      let sum = 0, n = 0;
-      for (let dy = -1; dy <= 1; dy++) {
-        const yy = y + dy;
-        if (yy < 0 || yy >= rows) continue;
-        for (let dx = -1; dx <= 1; dx++) {
-          const xx = x + dx;
-          if (xx < 0 || xx >= cols) continue;
-          sum += gray[yy * cols + xx]; n++;
-        }
-      }
-      const i = y * cols + x;
-      out[i] = gray[i] + k * (gray[i] - sum / n);
-    }
-  }
-  return out;
-}
-
-/**
- * Full tone pipeline. Returns brightness values 0..255 (255 = white).
- * opts: { brightness -100..100, contrast -100..100, gamma 0.2..3, sharpen 0..100, invert }
- */
-function processGray(sample, opts) {
-  const { gray: rawGray, alpha, cols, rows } = sample;
-  const bg = opts.invert ? 0 : 255; // the brightness that maps to a space
-
-  // Composite transparent pixels onto the background first, so edges behave.
-  const gray = new Float32Array(rawGray.length);
-  for (let i = 0; i < gray.length; i++) gray[i] = rawGray[i] * alpha[i] + bg * (1 - alpha[i]);
-
-  let v = autoStretch(gray, alpha);
-  v = sharpen(v, cols, rows, opts.sharpen / 100);
-
-  const c = opts.contrast * 2.55;
-  const cf = (259 * (c + 255)) / (255 * (259 - c));
-  const b = opts.brightness * 1.28;
-  const invGamma = 1 / opts.gamma;
-
-  for (let i = 0; i < v.length; i++) {
-    let x = (v[i] - 128) * cf + 128 + b;
-    x = clamp(x, 0, 255);
-    x = 255 * Math.pow(x / 255, invGamma);
-    // Re-composite so fully transparent areas always land on the background.
-    v[i] = x * alpha[i] + bg * (1 - alpha[i]);
-  }
-  return v;
-}
-
-/** Map brightness values to characters, optionally with Floyd–Steinberg dithering. */
-function mapToChars(values, alpha, cols, rows, ramp, invert, dither) {
-  const chars = Array.from(ramp);
-  const L = chars.length - 1;
-  const level = new Float32Array(values.length);
-  for (let i = 0; i < values.length; i++) {
-    const darkness = invert ? values[i] / 255 : 1 - values[i] / 255;
-    level[i] = darkness * L;
-  }
-
-  const lines = new Array(rows);
-  for (let y = 0; y < rows; y++) {
-    let line = '';
-    for (let x = 0; x < cols; x++) {
-      const i = y * cols + x;
-      if (alpha[i] < TRANSPARENT_CUTOFF) { line += chars[0]; continue; }
-      const q = clamp(Math.round(level[i]), 0, L);
-      line += chars[q];
-      if (dither) {
-        const err = level[i] - q;
-        if (x + 1 < cols) level[i + 1] += err * 7 / 16;
-        if (y + 1 < rows) {
-          if (x > 0) level[i + cols - 1] += err * 3 / 16;
-          level[i + cols] += err * 5 / 16;
-          if (x + 1 < cols) level[i + cols + 1] += err * 1 / 16;
-        }
-      }
-    }
-    lines[y] = line;
-  }
-  return lines;
 }
 
 /* =====================================================================
@@ -284,8 +200,7 @@ function sampleImage(base, cols) {
 function imageToText(base, opts, cache) {
   let sample = cache && cache.cols === opts.width ? cache.sample : null;
   if (!sample) sample = sampleImage(base, opts.width);
-  const values = processGray(sample, opts);
-  const lines = mapToChars(values, sample.alpha, sample.cols, sample.rows, CHARSETS[opts.charset], opts.invert, opts.dither);
+  const lines = convertGrid(sample, opts);
   return { lines, cols: sample.cols, rows: sample.rows, sample };
 }
 
@@ -295,7 +210,12 @@ function imageToText(base, opts, cache) {
 
 const state = {
   lang: 'zh',
-  opts: { ...DEFAULTS },
+  opts: { ...DEFAULTS },        // the options of the drawing on screen
+  charsetChoice: DEFAULTS.charset, // radio selection; differs from opts.charset while a custom ramp is invalid
+  customInput: '',     // raw text of the custom ramp box (memory only, never stored)
+  rampError: null,     // i18n key of the custom ramp problem, if any
+  view: 'fit',         // 'fit' | 'actual'
+  pngScale: 2,
   base: null,          // downscaled canvas of the current image
   fileBase: null,      // file name without extension, null for pasted images
   fileLabel: '',
@@ -315,8 +235,11 @@ const els = {
   copyBtn: $('copyBtn'), downloadBtn: $('downloadBtn'), dims: $('dims'),
   stage: $('stage'), output: $('output'), placeholder: $('placeholder'),
   langToggle: $('langToggle'), dragOverlay: $('dragOverlay'),
+  customBox: $('customBox'), customRamp: $('customRamp'), rampError: $('rampError'),
+  edge: $('edge'), edgeOnly: $('edgeOnly'), edgeControls: $('edgeControls'), edgeThreshold: $('edgeThreshold'),
+  pngBtn: $('pngBtn'), pngScale: $('pngScale'), pngNote: $('pngNote'),
 };
-const SLIDERS = ['brightness', 'contrast', 'gamma', 'sharpen'];
+const SLIDERS = ['brightness', 'contrast', 'gamma', 'sharpen', 'edgeThreshold'];
 
 /* ---------- Rendering ---------- */
 
@@ -348,6 +271,12 @@ function measureCharRatio() {
 function fitOutput() {
   if (!state.result) return;
   if (!charRatio) charRatio = measureCharRatio();
+  els.stage.classList.toggle('actual', state.view === 'actual');
+  if (state.view === 'actual') {
+    els.output.style.fontSize = `${ACTUAL_FONT_SIZE}px`;
+    els.output.style.lineHeight = String(charRatio / CHAR_ASPECT);
+    return;
+  }
   const style = getComputedStyle(els.stage);
   const availW = els.stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
   const availH = els.stage.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
@@ -371,20 +300,31 @@ function refreshUI() {
   els.convertBtn.disabled = !hasImage || state.converted;
   els.copyBtn.disabled = !hasResult;
   els.downloadBtn.disabled = !hasResult;
+  els.pngBtn.disabled = !hasResult;
 
   els.output.hidden = !hasResult;
   els.placeholder.hidden = hasResult;
   els.placeholder.textContent = hasImage ? t('phReady') : t('phEmpty');
   els.dims.textContent = hasResult ? t('dims', { cols: state.result.cols, rows: state.result.rows }) : '';
 
-  els.charsetPreview.textContent = `“${CHARSETS[state.opts.charset]}”`;
-  els.blocksNote.hidden = state.opts.charset !== 'blocks';
+  const custom = state.charsetChoice === 'custom';
+  els.customBox.hidden = !custom;
+  els.rampError.hidden = !(custom && state.rampError);
+  els.rampError.textContent = custom && state.rampError ? t(state.rampError) : '';
+  els.customRamp.setAttribute('aria-invalid', String(custom && !!state.rampError));
+  els.charsetPreview.textContent = `“${rampFor(state.opts)}”`;
+  els.blocksNote.hidden = state.charsetChoice !== 'blocks';
+  els.edgeControls.classList.toggle('disabled', !state.opts.edge);
+  els.edgeOnly.disabled = !state.opts.edge;
+  els.edgeThreshold.disabled = !state.opts.edge;
 }
+
 
 function applyLanguage() {
   document.documentElement.lang = state.lang === 'zh' ? 'zh-CN' : 'en';
   document.title = t('title');
   document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll('[data-i18n-label]').forEach((el) => { el.setAttribute('aria-label', t(el.dataset.i18nLabel)); });
   els.langToggle.textContent = t('langSwitch');
   if (state.fileBase === null && state.base) {
     state.fileLabel = `${t('pasted')} · ${state.fileLabel.split(' · ').pop()}`;
@@ -394,9 +334,14 @@ function applyLanguage() {
 
 function syncControls() {
   document.querySelector(`input[name="width"][value="${state.opts.width}"]`).checked = true;
-  document.querySelector(`input[name="charset"][value="${state.opts.charset}"]`).checked = true;
+  document.querySelector(`input[name="charset"][value="${state.charsetChoice}"]`).checked = true;
+  document.querySelector(`input[name="view"][value="${state.view}"]`).checked = true;
+  els.customRamp.value = state.customInput;
   els.invert.checked = state.opts.invert;
   els.dither.checked = state.opts.dither;
+  els.edge.checked = state.opts.edge;
+  els.edgeOnly.checked = state.opts.edgeOnly;
+  els.pngScale.value = String(state.pngScale);
   for (const id of SLIDERS) {
     $(id).value = state.opts[id];
     updateSliderLabel(id);
@@ -412,6 +357,11 @@ function updateSliderLabel(id) {
 
 async function loadFile(file, fromPaste) {
   if (!file) return;
+  if (HEIC_TYPES.includes(file.type) || /\.hei[cf]$/i.test(file.name)) {
+    state.error = 'errHeic';
+    refreshUI();
+    return;
+  }
   if (!ALLOWED_TYPES.includes(file.type)) {
     state.error = 'errType';
     refreshUI();
@@ -472,17 +422,84 @@ function flashButton(btn, tempKey, key) {
   btn._timer = setTimeout(() => { btn.dataset.i18n = key; btn.textContent = t(key); }, 1500);
 }
 
-function downloadResult() {
-  if (!state.result) return;
-  const blob = new Blob([state.result.lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+function saveBlob(blob, ext) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${state.fileBase ?? 'ascii-art'}.txt`;
+  a.download = `${state.fileBase ?? 'ascii-art'}.${ext}`;
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function downloadResult() {
+  if (!state.result) return;
+  saveBlob(new Blob([state.result.lines.join('\n')], { type: 'text/plain;charset=utf-8' }), 'txt');
+}
+
+/** Draw the drawing on screen cell by cell (never whole lines) so every glyph sits on the grid. */
+function renderPng(result, invert, scale) {
+  const ratio = charRatio || measureCharRatio();
+  const L = pngLayout({ cols: result.cols, rows: result.rows, invert, scale, charRatio: ratio, baseFontSize: PNG_BASE_FONT });
+  if (!L.ok) return { layout: L, canvas: null };
+  const canvas = document.createElement('canvas');
+  canvas.width = L.width;
+  canvas.height = L.height;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = L.background;
+  ctx.fillRect(0, 0, L.width, L.height);
+  ctx.fillStyle = L.foreground;
+  ctx.font = `${L.fontSize}px ${FONT_STACK}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  result.lines.forEach((line, row) => {
+    const y = L.padding + row * L.cellH;
+    Array.from(line).forEach((ch, col) => {
+      if (ch === ' ') return;
+      const x = L.padding + col * L.cellW;
+      const block = BLOCK_FILLS[ch];
+      if (block) {
+        const [bx, by, bw, bh] = block.rect;
+        ctx.globalAlpha = block.alpha;
+        ctx.fillRect(x + bx * L.cellW, y + by * L.cellH, bw * L.cellW, bh * L.cellH);
+        ctx.globalAlpha = 1;
+      } else {
+        ctx.fillText(ch, x + L.cellW / 2, y + L.cellH / 2);
+      }
+    });
+  });
+  return { layout: L, canvas };
+}
+
+async function downloadPng() {
+  if (!state.result) return;
+  const result = state.result;
+  const invert = state.opts.invert;
+  if (document.fonts) await document.fonts.ready;
+  const { layout, canvas } = renderPng(result, invert, state.pngScale);
+  if (!canvas) { showPngNote(t('pngTooBig')); return; }
+  if (layout.reduced) showPngNote(t('pngReduced', { scale: layout.scale.toFixed(1) }));
+  canvas.toBlob((blob) => { if (blob) saveBlob(blob, 'png'); else showPngNote(t('pngTooBig')); }, 'image/png');
+}
+
+function showPngNote(text) {
+  els.pngNote.textContent = text;
+  els.pngNote.hidden = false;
+  clearTimeout(els.pngNote._timer);
+  els.pngNote._timer = setTimeout(() => { els.pngNote.hidden = true; }, 4000);
+}
+
+/** Apply the custom ramp box: render if valid, otherwise keep the drawing on screen. */
+function applyCustomRamp() {
+  const v = validateRamp(state.customInput);
+  state.rampError = v.ok || state.customInput === '' ? null : v.reason;
+  if (v.ok) {
+    state.opts.charset = 'custom';
+    state.opts.customRamp = v.ramp;
+    scheduleRender();
+  }
+  refreshUI();
 }
 
 /* ---------- Events ---------- */
@@ -538,12 +555,26 @@ function bindEvents() {
     scheduleRender();
   }));
   document.querySelectorAll('input[name="charset"]').forEach((r) => r.addEventListener('change', () => {
+    state.charsetChoice = r.value;
+    if (r.value === 'custom') { applyCustomRamp(); return; }
     state.opts.charset = r.value;
+    state.rampError = null;
     refreshUI();
     scheduleRender();
   }));
+  els.customRamp.addEventListener('input', () => {
+    state.customInput = els.customRamp.value;
+    applyCustomRamp();
+  });
   els.invert.addEventListener('change', () => { state.opts.invert = els.invert.checked; scheduleRender(); });
   els.dither.addEventListener('change', () => { state.opts.dither = els.dither.checked; scheduleRender(); });
+  els.edge.addEventListener('change', () => { state.opts.edge = els.edge.checked; refreshUI(); scheduleRender(); });
+  els.edgeOnly.addEventListener('change', () => { state.opts.edgeOnly = els.edgeOnly.checked; scheduleRender(); });
+  document.querySelectorAll('input[name="view"]').forEach((r) => r.addEventListener('change', () => {
+    state.view = r.value;
+    fitOutput();
+  }));
+  els.pngScale.addEventListener('change', () => { state.pngScale = Number(els.pngScale.value); });
 
   for (const id of SLIDERS) {
     $(id).addEventListener('input', () => {
@@ -560,6 +591,7 @@ function bindEvents() {
 
   els.copyBtn.addEventListener('click', copyResult);
   els.downloadBtn.addEventListener('click', downloadResult);
+  els.pngBtn.addEventListener('click', downloadPng);
 
   els.langToggle.addEventListener('click', () => {
     state.lang = state.lang === 'zh' ? 'en' : 'zh';

@@ -27,7 +27,8 @@
           <img id="preview" alt="" hidden>
           <span id="dropHint" class="drop-hint">
             <strong data-i18n="dropTitle">选择图片</strong>
-            <span data-i18n="dropSub">点击、拖拽到这里，或 Ctrl+V 粘贴</span>
+            <span class="only-fine" data-i18n="dropSub">点击、拖拽到这里，或 Ctrl+V 粘贴</span>
+            <span class="only-coarse" data-i18n="dropSubTouch">点击选择图片</span>
             <span class="formats">JPG · PNG · WebP · BMP</span>
           </span>
         </label>
@@ -52,6 +53,12 @@
           <label><input type="radio" name="charset" value="short" checked><span data-i18n="charsetShort">短阶梯</span></label>
           <label><input type="radio" name="charset" value="long"><span data-i18n="charsetLong">长阶梯</span></label>
           <label><input type="radio" name="charset" value="blocks"><span data-i18n="charsetBlocks">方块</span></label>
+          <label><input type="radio" name="charset" value="custom"><span data-i18n="charsetCustom">自定义</span></label>
+        </div>
+        <div id="customBox" class="custom-box" hidden>
+          <input id="customRamp" class="text-input mono" type="text" placeholder=" .oO@" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="customHint rampError">
+          <p id="customHint" class="hint" data-i18n="customHint">从浅到深排列，第一个字符一般是空格；透明区域会用第一个字符填充</p>
+          <p id="rampError" class="error" role="alert" hidden></p>
         </div>
         <p id="charsetPreview" class="charset-preview"></p>
         <p id="blocksNote" class="hint" data-i18n="blocksNote" hidden>部分字体下方块字符可能不等宽，贴到别处时可能错位</p>
@@ -68,6 +75,25 @@
           <span data-i18n="dither">抖动</span>
         </label>
         <p class="hint" data-i18n="ditherHint">让照片的渐变更平滑，线稿建议关闭</p>
+      </section>
+
+      <section class="group">
+        <label class="check">
+          <input id="edge" type="checkbox">
+          <span data-i18n="edge">边缘模式</span>
+        </label>
+        <p class="hint" data-i18n="edgeHint">在轮廓处用 _ | / \ 描线，低宽度时轮廓更清楚</p>
+        <div id="edgeControls" class="edge-controls disabled">
+          <div class="slider">
+            <label for="edgeThreshold" data-i18n="edgeThreshold">边缘阈值</label>
+            <output id="edgeThresholdVal">40</output>
+            <input id="edgeThreshold" type="range" min="0" max="100" step="1" value="40" disabled>
+          </div>
+          <label class="check">
+            <input id="edgeOnly" type="checkbox" disabled>
+            <span data-i18n="edgeOnly">仅轮廓</span>
+          </label>
+        </div>
       </section>
 
       <section class="group">
@@ -102,11 +128,24 @@
     <section class="panel output-panel">
       <div class="toolbar">
         <span id="dims" class="dims"></span>
+        <div class="segmented view-toggle" role="radiogroup" data-i18n-label="viewLabel" aria-label="查看方式">
+          <label><input type="radio" name="view" value="fit" checked><span data-i18n="viewFit">适应窗口</span></label>
+          <label><input type="radio" name="view" value="actual"><span data-i18n="viewActual">原始大小</span></label>
+        </div>
         <div class="toolbar-actions">
           <button id="copyBtn" class="btn" type="button" disabled data-i18n="copy">复制</button>
           <button id="downloadBtn" class="btn" type="button" disabled data-i18n="download">下载 .txt</button>
+          <span class="png-group">
+            <button id="pngBtn" class="btn" type="button" disabled data-i18n="downloadPng">下载 PNG</button>
+            <select id="pngScale" class="select" data-i18n-label="pngScaleLabel" aria-label="PNG 清晰度">
+              <option value="1">1×</option>
+              <option value="2" selected>2×</option>
+              <option value="3">3×</option>
+            </select>
+          </span>
         </div>
       </div>
+      <p id="pngNote" class="png-note" role="status" hidden></p>
       <div id="stage" class="stage">
         <pre id="output" class="output" hidden></pre>
         <p id="placeholder" class="placeholder"></p>
@@ -118,6 +157,7 @@
     <span data-i18n="dropOverlay">松开以加载图片</span>
   </div>
 
+  <script src="core.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
