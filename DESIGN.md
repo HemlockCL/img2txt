@@ -129,7 +129,7 @@ A warm, near-monochrome bench where the only colour is functional (focus and err
 - **Hairline** (`hairline`): All 1px borders and dividers: panels, buttons, segments, toolbar rule.
 - **Dashed Rule** (`dashed-rule`): The upload tray's dashed 1.5px outline, a step darker than hairline so the target reads.
 - **Tray** (`tray`) / **Tray Pressed** (`tray-pressed`): Upload tray at rest and on hover/drag-over.
-- **Print Black** (`print-black`): Text-art glyphs on the stage, and nowhere else.
+- **Print Black** (`print-black`): Text-art glyphs on the stage, and nowhere else. With Invert on it becomes the stage ground under Sheet White glyphs, matching the PNG export.
 
 ### Functional
 - **Focus Blue** (`focus-blue`): 2px focus outlines only. The single cool hue in the system.
@@ -138,7 +138,7 @@ A warm, near-monochrome bench where the only colour is functional (focus and err
 ### Named Rules
 **The Safelight Rule.** The chrome has no hue. Blue appears only as a focus ring and red only as an error; neither is ever decoration.
 
-**The One Black Rule.** Pure black (`print-black`) belongs to the art on the stage. Chrome text and fills use Charcoal Ink, so the print always sits a shade deeper than the tools.
+**The One Black Rule.** Pure black (`print-black`) belongs to the art on the stage, as glyphs or, when inverted, as its ground. Chrome text and fills use Charcoal Ink, so the print always sits a shade deeper than the tools.
 
 ## Typography
 
@@ -185,7 +185,7 @@ Small, consistent radii: 10px for the large sheets and the upload tray, 8px for 
 Quiet outlined tools; only the main action is filled.
 - **Shape:** gently rounded (8px).
 - **Default:** white with hairline border, charcoal text, 13px, 7px × 14px.
-- **Primary (Convert):** solid charcoal, white 600 text, 10px × 14px, full width in the controls sheet.
+- **Primary (Convert):** solid charcoal, white 600 text, 10px × 14px, full width in the controls sheet. Once the current image is converted it becomes a status ("已转换 ✓"): white with hairline border and charcoal text at full opacity, not the dimmed disabled look.
 - **Ghost:** transparent background, same border (language toggle, Reset).
 - **Small:** 12px text, 4px × 10px.
 - **Hover / Focus:** default buttons darken their border to charcoal; primary dips to 0.88 opacity. Focus is a 2px Focus Blue outline offset 2px. Disabled is 0.45 opacity with a not-allowed cursor.
@@ -209,6 +209,9 @@ The signature selector for width, charset and view.
 
 ### Print stage
 - White field, 16px padding, Print Black mono glyphs with kerning, ligatures and letter-spacing disabled. Fit mode centres; Actual size scrolls. Empty state is a single centred Graphite sentence.
+- **Inverted:** Print Black ground, Sheet White glyphs, so the screen previews a dark destination exactly as the PNG exports it.
+- **Stale:** when a new image is loaded but not converted, the previous drawing stays at 0.3 opacity and the toolbar says so, until Convert replaces it.
+- **Narrow screens:** Convert scrolls the print sheet into view (smooth unless reduced motion is set).
 
 ### Top bar
 - White strip ruled below, 12px × 20px. Left: `▓▒░` mono logo, wordmark, Graphite tagline on a shared baseline. Right: Graphite privacy line and the ghost language toggle.

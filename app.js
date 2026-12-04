@@ -42,6 +42,7 @@ const STRINGS = {
     dropSub: '点击、拖拽到这里，或 Ctrl+V 粘贴',
     dropOverlay: '松开以加载图片',
     convert: '转换',
+    converted: '已转换 ✓',
     widthLabel: '宽度（每行字符数）',
     charsetLabel: '字符集',
     charsetShort: '短阶梯',
@@ -82,7 +83,8 @@ const STRINGS = {
     copyFailed: '复制失败',
     download: '下载 .txt',
     phEmpty: '先选择一张图片',
-    phReady: '点击左侧「转换」生成字符画',
+    phReady: '点击「转换」生成字符画',
+    staleNote: '已载入新图片，点「转换」更新',
     dims: '{cols} × {rows} 字符',
     pasted: '粘贴的图片',
     errType: '不支持这种格式，请使用静态的 JPG、PNG、WebP 或 BMP 图片',
@@ -97,6 +99,7 @@ const STRINGS = {
     dropSub: 'Click, drop it here, or paste with Ctrl+V',
     dropOverlay: 'Drop to load the image',
     convert: 'Convert',
+    converted: 'Converted ✓',
     widthLabel: 'Width (characters per line)',
     charsetLabel: 'Character set',
     charsetShort: 'Short',
@@ -137,7 +140,8 @@ const STRINGS = {
     copyFailed: 'Copy failed',
     download: 'Download .txt',
     phEmpty: 'Choose an image to start',
-    phReady: 'Click "Convert" on the left to generate the text art',
+    phReady: 'Click "Convert" to generate the text art',
+    staleNote: 'New image loaded. Click "Convert" to update',
     dims: '{cols} × {rows} characters',
     pasted: 'Pasted image',
     errType: 'Unsupported format. Please use a static JPG, PNG, WebP or BMP image',
@@ -221,7 +225,7 @@ const state = {
   fileLabel: '',
   previewUrl: null,
   converted: false,
-  result: null,        // { lines, cols, rows }
+  result: null,        // { lines, cols, rows, fileBase }; kept (stale) when a new image loads
   cache: null,         // { cols, sample }
   error: null,
 };
@@ -254,7 +258,7 @@ function render() {
   if (!state.base || !state.converted) return;
   const r = imageToText(state.base, state.opts, state.cache);
   state.cache = { cols: r.cols, sample: r.sample };
-  state.result = { lines: r.lines, cols: r.cols, rows: r.rows };
+  state.result = { lines: r.lines, cols: r.cols, rows: r.rows, fileBase: state.fileBase }; // name travels with the drawing
   els.output.textContent = r.lines.join('\n');
   refreshUI();
   fitOutput();
@@ -289,7 +293,8 @@ function fitOutput() {
 
 function refreshUI() {
   const hasImage = !!state.base;
-  const hasResult = state.converted && !!state.result;
+  const hasResult = !!state.result;           // may be the previous image's drawing until Convert is clicked again
+  const stale = hasResult && !state.converted;
 
   els.preview.hidden = !hasImage;
   els.dropHint.hidden = hasImage;
@@ -298,6 +303,10 @@ function refreshUI() {
   els.error.textContent = state.error ? t(state.error) : '';
 
   els.convertBtn.disabled = !hasImage || state.converted;
+  const done = hasImage && state.converted;
+  els.convertBtn.classList.toggle('done', done);
+  els.convertBtn.dataset.i18n = done ? 'converted' : 'convert';
+  els.convertBtn.textContent = t(els.convertBtn.dataset.i18n);
   els.copyBtn.disabled = !hasResult;
   els.downloadBtn.disabled = !hasResult;
   els.pngBtn.disabled = !hasResult;
@@ -305,7 +314,10 @@ function refreshUI() {
   els.output.hidden = !hasResult;
   els.placeholder.hidden = hasResult;
   els.placeholder.textContent = hasImage ? t('phReady') : t('phEmpty');
-  els.dims.textContent = hasResult ? t('dims', { cols: state.result.cols, rows: state.result.rows }) : '';
+  els.dims.textContent = stale ? t('staleNote')
+    : hasResult ? t('dims', { cols: state.result.cols, rows: state.result.rows }) : '';
+  els.stage.classList.toggle('stale', stale);
+  els.stage.classList.toggle('inverted', hasResult && state.opts.invert);
 
   const custom = state.charsetChoice === 'custom';
   els.customBox.hidden = !custom;
@@ -385,11 +397,9 @@ async function loadFile(file, fromPaste) {
   bitmap.close();
   state.fileBase = fromPaste ? null : file.name.replace(/\.[^.]+$/, '') || null;
   state.fileLabel = `${fromPaste ? t('pasted') : file.name} · ${srcW} × ${srcH}`;
-  state.converted = false;
-  state.result = null;
+  state.converted = false;   // the previous drawing stays on screen, marked stale, until Convert
   state.cache = null;
   state.error = null;
-  els.output.textContent = '';
   refreshUI();
 }
 
@@ -426,7 +436,7 @@ function saveBlob(blob, ext) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${state.fileBase ?? 'ascii-art'}.${ext}`;
+  a.download = `${state.result?.fileBase ?? 'ascii-art'}.${ext}`;
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -548,6 +558,11 @@ function bindEvents() {
     if (!state.base) return;
     state.converted = true;
     render();
+    // On one-column layouts the drawing sits below the controls: bring it into view.
+    if (window.matchMedia('(max-width: 768px)').matches) {
+      const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      els.stage.closest('.output-panel').scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+    }
   });
 
   document.querySelectorAll('input[name="width"]').forEach((r) => r.addEventListener('change', () => {
@@ -566,7 +581,7 @@ function bindEvents() {
     state.customInput = els.customRamp.value;
     applyCustomRamp();
   });
-  els.invert.addEventListener('change', () => { state.opts.invert = els.invert.checked; scheduleRender(); });
+  els.invert.addEventListener('change', () => { state.opts.invert = els.invert.checked; refreshUI(); scheduleRender(); });
   els.dither.addEventListener('change', () => { state.opts.dither = els.dither.checked; scheduleRender(); });
   els.edge.addEventListener('change', () => { state.opts.edge = els.edge.checked; refreshUI(); scheduleRender(); });
   els.edgeOnly.addEventListener('change', () => { state.opts.edgeOnly = els.edgeOnly.checked; scheduleRender(); });

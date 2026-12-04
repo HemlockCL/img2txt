@@ -174,6 +174,8 @@ body {
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; padding: 10px 14px; }
 .btn.primary:hover:not(:disabled) { opacity: .88; }
+/* Converted: a status, not a dead button. */
+.btn.primary.done:disabled { opacity: 1; background: var(--panel); color: var(--ink); border-color: var(--line); cursor: default; }
 .btn.ghost { background: transparent; }
 .btn.small { padding: 4px 10px; font-size: 12px; }
 .btn.block { width: 100%; }
@@ -227,6 +229,15 @@ body {
   letter-spacing: 0;
 }
 .placeholder { margin: 0; color: var(--muted); font-size: 14px; }
+
+/* Invert previews the dark destination, matching the PNG export. */
+.stage.inverted { background: #000000; }
+.stage.inverted .output { color: #ffffff; }
+.stage.inverted .output::selection { background: #ffffff; color: #000000; }
+
+/* A new image is loaded but not converted yet: the old drawing steps back. */
+.output { transition: opacity .15s ease-out; }
+.stage.stale .output { opacity: .3; }
 
 /* "Actual size" view: readable font, scroll both ways. */
 .stage.actual { display: block; overflow: auto; }
