@@ -285,4 +285,18 @@ body {
   .toolbar-actions { width: 100%; }
   .toolbar-actions .btn { flex: 1; }
   .png-group { flex: 1.4; }
+
+  /* Once there is a drawing, pin it above the controls so tuning and seeing share one screen. */
+  .has-result .output-panel {
+    order: -1;
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    height: 45vh;
+    height: 45svh;
+    min-height: 0;
+    border-radius: 0 0 var(--radius) var(--radius);
+  }
+  /* Typing a custom ramp: the keyboard takes the space, so let the drawing scroll away. */
+  .has-result .layout:has(.text-input:focus) .output-panel { position: relative; }
 }

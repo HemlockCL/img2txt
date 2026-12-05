@@ -166,7 +166,7 @@ Desktop: a full-height column with a top bar, then a two-column grid (`320px` co
 
 Inside the controls sheet: 16px padding, 18px between groups, 8px within a group, hints pulled 2px up under their control. The output sheet has a wrapping toolbar (10px × 14px padding, ruled below) with view toggle and actions pushed right.
 
-At `max-width: 768px` it becomes one column: top bar wraps with the privacy line on its own row, controls stack above the print, the print sheet gets at least 70svh, padding drops to 10px. Tap targets grow to about 44px (buttons, selects, segments, checkbox rows), text inputs go to 16px to stop iOS zoom, toolbar buttons stretch to share the row. `pointer: coarse` swaps the paste/drag hint for a tap hint.
+At `max-width: 768px` it becomes one column: top bar wraps with the privacy line on its own row, controls stack above the print, the print sheet gets at least 70svh, padding drops to 10px. Once a drawing exists the print sheet moves above the controls and pins to the top of the screen at 45svh (square top corners), so every tweak is visible while the controls scroll beneath; it unpins while the custom-ramp input has focus, because the keyboard needs the room. Tap targets grow to about 44px (buttons, selects, segments, checkbox rows), text inputs go to 16px to stop iOS zoom, toolbar buttons stretch to share the row. `pointer: coarse` swaps the paste/drag hint for a tap hint.
 
 ## Elevation & Depth
 
@@ -210,8 +210,8 @@ The signature selector for width, charset and view.
 ### Print stage
 - White field, 16px padding, Print Black mono glyphs with kerning, ligatures and letter-spacing disabled. Fit mode centres; Actual size scrolls. Empty state is a single centred Graphite sentence.
 - **Inverted:** Print Black ground, Sheet White glyphs, so the screen previews a dark destination exactly as the PNG exports it.
-- **Stale:** when a new image is loaded but not converted, the previous drawing stays at 0.3 opacity and the toolbar says so, until Convert replaces it.
-- **Narrow screens:** Convert scrolls the print sheet into view (smooth unless reduced motion is set).
+- **Stale:** when a new image is loaded but not converted, the previous drawing stays at 0.3 opacity and the toolbar says so, until Convert replaces it. Copy, .txt and PNG are disabled meanwhile, so a stale drawing is never exported by mistake.
+- **Narrow screens:** the print sheet pins above the controls once a drawing exists (see Layout), and Convert scrolls it into view (smooth unless reduced motion is set).
 
 ### Top bar
 - White strip ruled below, 12px × 20px. Left: `▓▒░` mono logo, wordmark, Graphite tagline on a shared baseline. Right: Graphite privacy line and the ghost language toggle.

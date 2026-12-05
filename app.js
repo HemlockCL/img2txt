@@ -307,9 +307,11 @@ function refreshUI() {
   els.convertBtn.classList.toggle('done', done);
   els.convertBtn.dataset.i18n = done ? 'converted' : 'convert';
   els.convertBtn.textContent = t(els.convertBtn.dataset.i18n);
-  els.copyBtn.disabled = !hasResult;
-  els.downloadBtn.disabled = !hasResult;
-  els.pngBtn.disabled = !hasResult;
+  // A stale drawing belongs to the previous image: never let it be copied or saved by mistake.
+  els.copyBtn.disabled = !hasResult || stale;
+  els.downloadBtn.disabled = !hasResult || stale;
+  els.pngBtn.disabled = !hasResult || stale;
+  document.body.classList.toggle('has-result', hasResult); // narrow layout pins the drawing above the controls
 
   els.output.hidden = !hasResult;
   els.placeholder.hidden = hasResult;
@@ -406,7 +408,7 @@ async function loadFile(file, fromPaste) {
 /* ---------- Clipboard & download ---------- */
 
 async function copyResult() {
-  if (!state.result) return;
+  if (!state.result || !state.converted) return;
   const text = state.result.lines.join('\n');
   let ok = false;
   try {
@@ -444,7 +446,7 @@ function saveBlob(blob, ext) {
 }
 
 function downloadResult() {
-  if (!state.result) return;
+  if (!state.result || !state.converted) return;
   saveBlob(new Blob([state.result.lines.join('\n')], { type: 'text/plain;charset=utf-8' }), 'txt');
 }
 
@@ -483,7 +485,7 @@ function renderPng(result, invert, scale) {
 }
 
 async function downloadPng() {
-  if (!state.result) return;
+  if (!state.result || !state.converted) return;
   const result = state.result;
   const invert = state.opts.invert;
   if (document.fonts) await document.fonts.ready;
