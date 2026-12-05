@@ -23,13 +23,14 @@
     <aside class="panel controls">
       <section class="group">
         <label id="dropZone" class="dropzone" tabindex="0">
-          <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" hidden>
+          <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp,image/bmp,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v" hidden>
           <img id="preview" alt="" hidden>
+          <video id="videoPreview" muted playsinline loop preload="auto" hidden></video>
           <span id="dropHint" class="drop-hint">
-            <strong data-i18n="dropTitle">选择图片</strong>
-            <span class="only-fine" data-i18n="dropSub">点击、拖拽到这里，或 Ctrl+V 粘贴</span>
-            <span class="only-coarse" data-i18n="dropSubTouch">点击选择图片</span>
-            <span class="formats">JPG · PNG · WebP · BMP</span>
+            <strong data-i18n="dropTitle">选择图片或视频</strong>
+            <span class="only-fine" data-i18n="dropSub">点击、拖拽到这里，或 Ctrl+V 粘贴图片</span>
+            <span class="only-coarse" data-i18n="dropSubTouch">点击选择图片或视频</span>
+            <span class="formats">JPG · PNG · WebP · BMP · MP4 · WebM</span>
           </span>
         </label>
         <p id="fileMeta" class="meta"></p>
@@ -75,6 +76,11 @@
           <span data-i18n="dither">抖动</span>
         </label>
         <p class="hint" data-i18n="ditherHint">让照片的渐变更平滑，线稿建议关闭</p>
+        <label class="check">
+          <input id="color" type="checkbox">
+          <span data-i18n="color">彩色</span>
+        </label>
+        <p class="hint" data-i18n="colorHint">按原图颜色给字符上色；复制和 .txt 只有文字，不含颜色</p>
       </section>
 
       <section class="group">
@@ -136,8 +142,13 @@
           <button id="copyBtn" class="btn" type="button" disabled data-i18n="copy">复制</button>
           <button id="downloadBtn" class="btn" type="button" disabled data-i18n="download">下载 .txt</button>
           <span class="png-group">
-            <button id="pngBtn" class="btn" type="button" disabled data-i18n="downloadPng">下载 PNG</button>
-            <select id="pngScale" class="select" data-i18n-label="pngScaleLabel" aria-label="PNG 清晰度">
+            <button id="imageBtn" class="btn" type="button" disabled data-i18n="downloadImage">下载图片</button>
+            <select id="imageFormat" class="select" data-i18n-label="imageFormatLabel" aria-label="图片格式">
+              <option value="png" selected>PNG</option>
+              <option value="jpg">JPG</option>
+              <option value="webp">WebP</option>
+            </select>
+            <select id="pngScale" class="select" data-i18n-label="pngScaleLabel" aria-label="图片清晰度">
               <option value="1">1×</option>
               <option value="2" selected>2×</option>
               <option value="3">3×</option>
@@ -145,16 +156,41 @@
           </span>
         </div>
       </div>
+      <div id="videoBar" class="video-bar" hidden>
+        <div class="video-transport">
+          <button id="playBtn" class="btn" type="button" data-i18n="pause">暂停</button>
+          <input id="seek" class="seek" type="range" min="0" max="1" step="0.01" value="0" data-i18n-label="seekLabel" aria-label="进度">
+          <span id="timeText" class="time">0:00 / 0:00</span>
+        </div>
+        <div id="exportControls" class="video-export">
+          <span class="png-group">
+            <button id="exportBtn" class="btn" type="button" data-i18n="exportVideo">导出视频</button>
+            <select id="exportFps" class="select" data-i18n-label="exportFpsLabel" aria-label="帧率">
+              <option value="12">12 fps</option>
+              <option value="24" selected>24 fps</option>
+              <option value="30">30 fps</option>
+            </select>
+          </span>
+          <span id="exportInfo" class="hint"></span>
+        </div>
+        <div id="exportStatus" class="export-status" role="status" hidden>
+          <progress id="exportBar" max="1" value="0"></progress>
+          <span id="exportText" class="time"></span>
+          <button id="cancelExportBtn" class="btn" type="button" data-i18n="cancel">取消</button>
+          <span id="exportHint" class="hint"></span>
+        </div>
+      </div>
       <p id="pngNote" class="png-note" role="status" hidden></p>
       <div id="stage" class="stage">
         <pre id="output" class="output" hidden></pre>
+        <canvas id="colorOutput" class="color-output" hidden></canvas>
         <p id="placeholder" class="placeholder"></p>
       </div>
     </section>
   </main>
 
   <div id="dragOverlay" class="drag-overlay" hidden>
-    <span data-i18n="dropOverlay">松开以加载图片</span>
+    <span data-i18n="dropOverlay">松开以载入文件</span>
   </div>
 
   <script src="core.js"></script>
