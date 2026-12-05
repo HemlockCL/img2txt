@@ -12,7 +12,7 @@ Primarily the author's own project: a personal tool built for fun and shown as a
 
 ## Product Purpose
 
-img2txt (图片转字符画) turns a still image into monospace text art that can be copied, downloaded as `.txt`, or exported as a PNG. Success means a good-looking result in a few seconds, from any device, with the picture never leaving the browser.
+img2txt (图片转字符画) turns a still image or a video into monospace text art that can be copied, downloaded as `.txt`, exported as a black-and-white or colour image (PNG / JPG / WebP), or recorded as a text-art video (MP4 or WebM). Success means a good-looking result in a few seconds, from any device, with the picture never leaving the browser.
 
 ## Positioning
 
@@ -24,13 +24,14 @@ Three things together set it apart from other online ASCII-art converters:
 
 ## Operating Context
 
-Single page, used on desktop or phone. Input by click, drag-and-drop, or Ctrl+V paste. Output goes to the clipboard, a `.txt` file, or a PNG at 1× / 2× / 3× (scale lowered automatically when too large). Live at <https://hemlockcl.github.io/img2txt/>; also works by opening `index.html` directly from disk.
+Single page, used on desktop or phone. Input by click, drag-and-drop, or Ctrl+V paste. Output goes to the clipboard, a `.txt` file, an image (PNG / JPG / WebP) at 1× / 2× / 3× (scale lowered automatically when too large), or, for video input, a real-time recording of the text-art video (up to 60 s, no sound). Live at <https://hemlockcl.github.io/img2txt/>; also works by opening `index.html` directly from disk.
 
 ## Capabilities and Constraints
 
-- Inputs: static JPG, PNG, WebP, BMP. HEIC gets a message asking the user to convert first.
+- Inputs: static JPG, PNG, WebP, BMP; MP4 and WebM video (MOV where the browser decodes it). HEIC gets a message asking the user to convert first. Paste handles images only.
 - Width presets 60 / 100 / 150 / 200 characters; charsets short ramp, long ramp, blocks, or custom (light to dark, at least 2 characters).
-- Invert, dither, edge mode (with threshold and outline-only), tone sliders with reset, Fit / Actual size view.
+- Invert, dither, colour mode (per-cell average colour; the characters themselves are unchanged), edge mode (with threshold and outline-only), tone sliders with reset, Fit / Actual size view.
+- Video: plays the text-art version live (muted, looping) with play / pause / seek; export uses `<video>` + canvas `captureStream` + `MediaRecorder`, no encoder libraries.
 - **Zero dependencies, no build step.** Plain HTML/CSS/JS; `core.js` is a classic script (exposed as `window.Img2txtCore`) so `file://` keeps working. Deployed from the repo root to GitHub Pages.
 - **No persistence.** No localStorage or cookies; every visit starts at defaults.
 - **Mobile must work.** Single column under 768px, ~44px tap targets, touch-specific upload hint.

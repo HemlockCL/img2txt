@@ -1,6 +1,10 @@
 'use strict';
 
-const { CHAR_ASPECT, BLOCK_FILLS, computeRows, convertGrid, rampFor, validateRamp, pngLayout } = Img2txtCore;
+const {
+  CHAR_ASPECT, BLOCK_FILLS, PNG_MAX_SIDE, PNG_MAX_PIXELS, VIDEO_MAX_SECONDS,
+  computeRows, convertGrid, rampFor, validateRamp, pngLayout,
+  stretchRange, smoothRange, cellColors, classifyMedia, imageFormat, framePlan, videoLayout, pickRecorderFormat,
+} = Img2txtCore;
 
 /* =====================================================================
  * Constants
@@ -19,12 +23,13 @@ const DEFAULTS = {
   edge: false,
   edgeThreshold: 40,
   edgeOnly: false,
+  color: false,
 };
 
-const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/bmp', 'image/x-ms-bmp'];
 const MAX_BASE_SIDE = 1600;     // huge images are shrunk to this before anything else
-const HEIC_TYPES = ['image/heic', 'image/heif', 'image/heic-sequence', 'image/heif-sequence'];
 const PNG_BASE_FONT = 14;       // px at 1×
+const VIDEO_EXPORT_SCALE = 2;   // video cells are drawn as for a 2× image, shrunk to fit 1920px
+const VIDEO_BITRATE = 8_000_000;
 const ACTUAL_FONT_SIZE = 12;    // px in the "actual size" view
 const FONT_STACK = '"Cascadia Mono", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", "Courier New", monospace';
 
@@ -38,9 +43,9 @@ const STRINGS = {
     tagline: '图片转字符画',
     privacy: '图片只在你的浏览器里处理，不会上传',
     langSwitch: 'English',
-    dropTitle: '选择图片',
-    dropSub: '点击、拖拽到这里，或 Ctrl+V 粘贴',
-    dropOverlay: '松开以加载图片',
+    dropTitle: '选择图片或视频',
+    dropSub: '点击、拖拽到这里，或 Ctrl+V 粘贴图片',
+    dropOverlay: '松开以载入文件',
     convert: '转换',
     widthLabel: '宽度（每行字符数）',
     charsetLabel: '字符集',
@@ -57,14 +62,34 @@ const STRINGS = {
     edgeHint: '在轮廓处用 _ | / \\ 描线，低宽度时轮廓更清楚',
     edgeThreshold: '边缘阈值',
     edgeOnly: '仅轮廓',
-    dropSubTouch: '点击选择图片',
+    dropSubTouch: '点击选择图片或视频',
     viewFit: '适应窗口',
     viewActual: '原始大小',
     viewLabel: '查看方式',
-    downloadPng: '下载 PNG',
-    pngScaleLabel: 'PNG 清晰度',
+    downloadImage: '下载图片',
+    imageFormatLabel: '图片格式',
+    pngScaleLabel: '图片清晰度',
     pngReduced: '图片过大，清晰度已降为 {scale}×',
-    pngTooBig: '图片太大，无法导出 PNG',
+    pngTooBig: '图片太大，无法导出',
+    errImageFormat: '当前浏览器不支持导出 {fmt}，请改用 PNG 或 JPG',
+    color: '彩色',
+    colorHint: '按原图颜色给字符上色；复制和 .txt 只有文字，不含颜色',
+    errVideo: '浏览器无法播放这个视频，请转换为 MP4 后再试',
+    play: '播放',
+    pause: '暂停',
+    seekLabel: '进度',
+    phLoading: '正在载入视频…',
+    exportVideo: '导出视频',
+    exportFpsLabel: '导出帧率',
+    exportInfo: '将导出为 {fmt}，不含声音',
+    exportUnsupported: '当前浏览器不支持录制视频，无法导出',
+    exportProgress: '正在导出 {done} / {total} 秒',
+    exportForeground: '导出按实时进行，期间请保持本页在前台',
+    exportTruncated: '视频超过 {max} 秒，只导出前 {max} 秒',
+    exportBackground: '页面切到了后台，导出的视频可能掉帧',
+    exportFailed: '导出失败，请重试',
+    exportTooBig: '画面太大，无法导出视频',
+    cancel: '取消',
     errHeic: '暂不支持 HEIC，请转换为 JPG 后再试',
     invert: '反转明暗',
     invertHint: '要贴到深色背景的地方时请勾选',
@@ -81,11 +106,11 @@ const STRINGS = {
     copied: '已复制 ✓',
     copyFailed: '复制失败',
     download: '下载 .txt',
-    phEmpty: '先选择一张图片',
+    phEmpty: '先选择一张图片或一段视频',
     phReady: '点击左侧「转换」生成字符画',
     dims: '{cols} × {rows} 字符',
     pasted: '粘贴的图片',
-    errType: '不支持这种格式，请使用静态的 JPG、PNG、WebP 或 BMP 图片',
+    errType: '不支持这种格式，请使用 JPG、PNG、WebP、BMP 图片或 MP4、WebM 视频',
     errLoad: '图片读取失败，文件可能已损坏',
   },
   en: {
@@ -93,9 +118,9 @@ const STRINGS = {
     tagline: 'Image to text art',
     privacy: 'Images are processed in your browser and never uploaded',
     langSwitch: '中文',
-    dropTitle: 'Choose an image',
-    dropSub: 'Click, drop it here, or paste with Ctrl+V',
-    dropOverlay: 'Drop to load the image',
+    dropTitle: 'Choose an image or video',
+    dropSub: 'Click, drop it here, or paste an image with Ctrl+V',
+    dropOverlay: 'Drop to load the file',
     convert: 'Convert',
     widthLabel: 'Width (characters per line)',
     charsetLabel: 'Character set',
@@ -112,14 +137,34 @@ const STRINGS = {
     edgeHint: 'Traces outlines with _ | / \\ so shapes stay clear at small widths',
     edgeThreshold: 'Edge threshold',
     edgeOnly: 'Outline only',
-    dropSubTouch: 'Tap to choose an image',
+    dropSubTouch: 'Tap to choose an image or video',
     viewFit: 'Fit',
     viewActual: 'Actual size',
     viewLabel: 'View',
-    downloadPng: 'Download PNG',
-    pngScaleLabel: 'PNG resolution',
+    downloadImage: 'Download image',
+    imageFormatLabel: 'Image format',
+    pngScaleLabel: 'Image resolution',
     pngReduced: 'Image too large; resolution lowered to {scale}×',
-    pngTooBig: 'The image is too large to export as PNG',
+    pngTooBig: 'The image is too large to export',
+    errImageFormat: 'This browser cannot export {fmt}. Please choose PNG or JPG',
+    color: 'Colour',
+    colorHint: 'Colours each character from the original image; Copy and .txt are plain text without colour',
+    errVideo: 'The browser cannot play this video. Please convert it to MP4 and try again',
+    play: 'Play',
+    pause: 'Pause',
+    seekLabel: 'Position',
+    phLoading: 'Loading video…',
+    exportVideo: 'Export video',
+    exportFpsLabel: 'Export frame rate',
+    exportInfo: 'Exports as {fmt}, without sound',
+    exportUnsupported: 'This browser cannot record video, so export is unavailable',
+    exportProgress: 'Exporting {done} / {total} s',
+    exportForeground: 'Export runs in real time; keep this page in the foreground',
+    exportTruncated: 'The video is longer than {max} s; only the first {max} s are exported',
+    exportBackground: 'The page went to the background; the exported video may drop frames',
+    exportFailed: 'Export failed. Please try again',
+    exportTooBig: 'The drawing is too large to export as video',
+    cancel: 'Cancel',
     errHeic: 'HEIC is not supported yet. Please convert it to JPG and try again',
     invert: 'Invert',
     invertHint: 'Turn on when pasting onto a dark background',
@@ -136,11 +181,11 @@ const STRINGS = {
     copied: 'Copied ✓',
     copyFailed: 'Copy failed',
     download: 'Download .txt',
-    phEmpty: 'Choose an image to start',
+    phEmpty: 'Choose an image or a video to start',
     phReady: 'Click "Convert" on the left to generate the text art',
     dims: '{cols} × {rows} characters',
     pasted: 'Pasted image',
-    errType: 'Unsupported format. Please use a static JPG, PNG, WebP or BMP image',
+    errType: 'Unsupported format. Please use a JPG, PNG, WebP or BMP image, or an MP4 or WebM video',
     errLoad: 'Could not read the image; the file may be damaged',
   },
 };
@@ -152,7 +197,7 @@ function t(key, vars) {
 }
 
 /* =====================================================================
- * Canvas helpers (sampling the image into a grid)
+ * Canvas helpers (sampling images and video frames into a grid)
  * ===================================================================== */
 
 /** Downscale by repeated halving, then a final resize — keeps detail averaged, not point-sampled. */
@@ -183,26 +228,114 @@ function makeBase(bitmap) {
   return resizeTo(bitmap, Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s)));
 }
 
-function sampleImage(base, cols) {
-  const rows = computeRows(base.width, base.height, cols);
-  const canvas = resizeTo(base, cols, rows);
-  const data = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, cols, rows).data;
+/** Read a cols×rows canvas into a grid: per-cell gray, alpha and average r/g/b. */
+function readGrid(ctx, cols, rows) {
+  const data = ctx.getImageData(0, 0, cols, rows).data;
   const n = cols * rows;
-  const gray = new Float32Array(n);
-  const alpha = new Float32Array(n);
+  const gray = new Float32Array(n), alpha = new Float32Array(n);
+  const r = new Float32Array(n), g = new Float32Array(n), b = new Float32Array(n);
   for (let i = 0, p = 0; i < n; i++, p += 4) {
+    r[i] = data[p]; g[i] = data[p + 1]; b[i] = data[p + 2];
     gray[i] = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
     alpha[i] = data[p + 3] / 255;
   }
-  return { gray, alpha, cols, rows };
+  return { gray, alpha, r, g, b, cols, rows };
 }
 
-function imageToText(base, opts, cache) {
-  let sample = cache && cache.cols === opts.width ? cache.sample : null;
-  if (!sample) sample = sampleImage(base, opts.width);
-  const lines = convertGrid(sample, opts);
-  return { lines, cols: sample.cols, rows: sample.rows, sample };
+function sampleImage(base, cols) {
+  const rows = computeRows(base.width, base.height, cols);
+  const canvas = resizeTo(base, cols, rows);
+  return readGrid(canvas.getContext('2d', { willReadFrequently: true }), cols, rows);
 }
+
+/**
+ * A video frame sampler with reusable canvases. Halving every frame would be too slow, so a
+ * frame is drawn once at about 4× the grid width (and at most MAX_BASE_SIDE), then to the grid.
+ */
+function makeFrameSampler() {
+  const mid = document.createElement('canvas');
+  const out = document.createElement('canvas');
+  const midCtx = mid.getContext('2d');
+  const outCtx = out.getContext('2d', { willReadFrequently: true });
+  const fit = (canvas, ctx, w, h) => {
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+  };
+  return (video, cols) => {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    const rows = computeRows(vw, vh, cols);
+    const s = Math.min(1, MAX_BASE_SIDE / Math.max(vw, vh), (cols * 4) / vw);
+    const mw = Math.max(cols, Math.round(vw * s)), mh = Math.max(rows, Math.round(vh * s));
+    fit(mid, midCtx, mw, mh);
+    midCtx.drawImage(video, 0, 0, mw, mh);
+    fit(out, outCtx, cols, rows);
+    outCtx.clearRect(0, 0, cols, rows);
+    outCtx.drawImage(mid, 0, 0, cols, rows);
+    return readGrid(outCtx, cols, rows);
+  };
+}
+
+/** Grid → what is shown and exported: text lines plus per-cell colours in colour mode. */
+function convertSample(sample, opts, range) {
+  return {
+    lines: convertGrid(sample, opts, range),
+    colors: opts.color ? cellColors(sample, opts) : null,
+    cols: sample.cols,
+    rows: sample.rows,
+    invert: opts.invert,
+  };
+}
+
+/**
+ * Draw a result cell by cell (never whole lines) so every glyph sits on the grid. Used by the
+ * colour preview, image export and video export. Block characters are filled rectangles.
+ * g: { x, y, cellW, cellH, fontSize, foreground }; colours fall back to the foreground.
+ */
+function drawCells(ctx, result, g) {
+  const { lines, colors, cols } = result;
+  ctx.font = `${g.fontSize}px ${FONT_STACK}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  let current = null;
+  for (let row = 0; row < lines.length; row++) {
+    const y = g.y + row * g.cellH;
+    let col = 0;
+    for (const ch of lines[row]) {
+      if (ch !== ' ') {
+        const color = (colors && colors[row * cols + col]) || g.foreground;
+        if (color !== current) { ctx.fillStyle = color; current = color; }
+        const x = g.x + col * g.cellW;
+        const block = BLOCK_FILLS[ch];
+        if (block) {
+          const [bx, by, bw, bh] = block.rect;
+          ctx.globalAlpha = block.alpha;
+          ctx.fillRect(x + bx * g.cellW, y + by * g.cellH, bw * g.cellW, bh * g.cellH);
+          ctx.globalAlpha = 1;
+        } else {
+          ctx.fillText(ch, x + g.cellW / 2, y + g.cellH / 2);
+        }
+      }
+      col++;
+    }
+  }
+}
+
+/** Geometry for drawCells from a pngLayout / videoLayout result. */
+const cellsOf = (L) => ({ x: L.padding, y: L.padding, cellW: L.cellW, cellH: L.cellH, fontSize: L.fontSize, foreground: L.foreground });
+
+/** A muted, inline (no fullscreen on iOS) video element; autoplay is allowed only when muted. */
+function makeMutedVideo() {
+  const v = document.createElement('video');
+  v.muted = true;
+  v.defaultMuted = true;
+  v.playsInline = true;
+  v.setAttribute('playsinline', '');
+  v.preload = 'auto';
+  return v;
+}
+
+const colorsFor = (invert) => (invert ? { bg: '#000000', fg: '#ffffff' } : { bg: '#ffffff', fg: '#000000' });
 
 /* =====================================================================
  * UI state
@@ -216,28 +349,42 @@ const state = {
   rampError: null,     // i18n key of the custom ramp problem, if any
   view: 'fit',         // 'fit' | 'actual'
   pngScale: 2,
+  imageFormat: 'png',  // 'png' | 'jpg' | 'webp'
+  exportFps: 24,
+  source: null,        // null | 'image' | 'video'
   base: null,          // downscaled canvas of the current image
+  videoUrl: null,      // object URL of the current video
   fileBase: null,      // file name without extension, null for pasted images
   fileLabel: '',
   previewUrl: null,
-  converted: false,
-  result: null,        // { lines, cols, rows }
-  cache: null,         // { cols, sample }
+  converted: false,    // images wait for "Convert"; a video starts converting as soon as it loads
+  result: null,        // { lines, colors, cols, rows, invert }
+  cache: null,         // { cols, sample } of the current image
+  range: null,         // smoothed auto-contrast range of the playing video
+  frameLoop: null,     // token of the running preview loop
+  previewCell: null,   // device-pixel cell width of the colour preview, set by fitOutput
+  recorderFormat: null,
+  exporting: null,     // the running video export job
   error: null,
 };
 
 const $ = (id) => document.getElementById(id);
 const els = {
-  fileInput: $('fileInput'), dropZone: $('dropZone'), preview: $('preview'), dropHint: $('dropHint'),
+  fileInput: $('fileInput'), dropZone: $('dropZone'), preview: $('preview'), video: $('videoPreview'), dropHint: $('dropHint'),
   fileMeta: $('fileMeta'), error: $('error'), convertBtn: $('convertBtn'),
   charsetPreview: $('charsetPreview'), blocksNote: $('blocksNote'),
-  invert: $('invert'), dither: $('dither'), resetBtn: $('resetBtn'),
+  invert: $('invert'), dither: $('dither'), color: $('color'), resetBtn: $('resetBtn'),
   copyBtn: $('copyBtn'), downloadBtn: $('downloadBtn'), dims: $('dims'),
-  stage: $('stage'), output: $('output'), placeholder: $('placeholder'),
+  stage: $('stage'), output: $('output'), colorOutput: $('colorOutput'), placeholder: $('placeholder'),
   langToggle: $('langToggle'), dragOverlay: $('dragOverlay'),
   customBox: $('customBox'), customRamp: $('customRamp'), rampError: $('rampError'),
   edge: $('edge'), edgeOnly: $('edgeOnly'), edgeControls: $('edgeControls'), edgeThreshold: $('edgeThreshold'),
-  pngBtn: $('pngBtn'), pngScale: $('pngScale'), pngNote: $('pngNote'),
+  imageBtn: $('imageBtn'), imageFormat: $('imageFormat'), pngScale: $('pngScale'), pngNote: $('pngNote'),
+  controls: document.querySelector('.controls'),
+  videoBar: $('videoBar'), playBtn: $('playBtn'), seek: $('seek'), timeText: $('timeText'),
+  exportControls: $('exportControls'), exportBtn: $('exportBtn'), exportFps: $('exportFps'), exportInfo: $('exportInfo'),
+  exportStatus: $('exportStatus'), exportBar: $('exportBar'), exportText: $('exportText'),
+  cancelExportBtn: $('cancelExportBtn'), exportHint: $('exportHint'),
 };
 const SLIDERS = ['brightness', 'contrast', 'gamma', 'sharpen', 'edgeThreshold'];
 
@@ -250,14 +397,51 @@ function scheduleRender() {
   setTimeout(() => { renderQueued = false; render(); }, 0);
 }
 
+const previewSampler = makeFrameSampler();
+
+/**
+ * Convert the current image, or the current video frame, and show it.
+ * While a video plays the auto-contrast range is smoothed from frame to frame so fades don't
+ * flicker; while paused the last range is kept (a seek resets it), so pausing doesn't jump.
+ */
 function render() {
-  if (!state.base || !state.converted) return;
-  const r = imageToText(state.base, state.opts, state.cache);
-  state.cache = { cols: r.cols, sample: r.sample };
-  state.result = { lines: r.lines, cols: r.cols, rows: r.rows };
-  els.output.textContent = r.lines.join('\n');
-  refreshUI();
-  fitOutput();
+  if (!state.converted) return;
+  let r;
+  if (state.source === 'video') {
+    const v = els.video;
+    if (v.readyState < 2 || !v.videoWidth) return;
+    const sample = previewSampler(v, state.opts.width);
+    if (!v.paused || !state.range) state.range = smoothRange(v.paused ? null : state.range, stretchRange(sample, state.opts));
+    r = convertSample(sample, state.opts, state.range);
+  } else {
+    if (!state.base) return;
+    let sample = state.cache && state.cache.cols === state.opts.width ? state.cache.sample : null;
+    if (!sample) {
+      sample = sampleImage(state.base, state.opts.width);
+      state.cache = { cols: state.opts.width, sample };
+    }
+    r = convertSample(sample, state.opts);
+  }
+  const prev = state.result;
+  state.result = r;
+  const layoutChanged = !prev || prev.cols !== r.cols || prev.rows !== r.rows || !prev.colors !== !r.colors || prev.invert !== r.invert;
+  if (layoutChanged) {
+    refreshUI();
+    fitOutput();
+  } else {
+    showResult();
+  }
+}
+
+/** Put state.result on screen: text in the <pre>, or the colour canvas. */
+function showResult() {
+  const r = state.result;
+  if (!r) return;
+  if (!r.colors) {
+    els.output.textContent = r.lines.join('\n');
+    return;
+  }
+  drawPreview();
 }
 
 let charRatio = null;
@@ -266,45 +450,83 @@ function measureCharRatio() {
   ctx.font = `100px ${FONT_STACK}`;
   return ctx.measureText('M').width / 100;
 }
+const getCharRatio = () => charRatio || (charRatio = measureCharRatio());
 
-/** Pick a font size so the whole drawing fits; line height keeps each cell 2:1 tall. */
+/** Colour preview: whole-device-pixel cells (so blocks tile), kept within mobile canvas limits. */
+function drawPreview() {
+  const r = state.result;
+  const canvas = els.colorOutput;
+  if (!r || !state.previewCell) return;
+  const dpr = window.devicePixelRatio || 1;
+  const { cols, rows } = r;
+  const cssCell = state.previewCell;
+  const wanted = Math.max(1, Math.floor(cssCell * dpr));
+  const cap = Math.floor(Math.min(PNG_MAX_SIDE / cols, PNG_MAX_SIDE / (2 * rows), Math.sqrt(PNG_MAX_PIXELS / (2 * cols * rows))));
+  const cw = Math.max(1, Math.min(wanted, cap));
+  const w = cols * cw, h = rows * 2 * cw;
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  // Shown at one canvas pixel per device pixel; only a canvas capped by the size limits is scaled up.
+  const shown = cw < wanted ? cssCell : cw / dpr;
+  canvas.style.width = `${cols * shown}px`;
+  canvas.style.height = `${2 * rows * shown}px`;
+  const ctx = canvas.getContext('2d');
+  const { bg, fg } = colorsFor(r.invert);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+  drawCells(ctx, r, { x: 0, y: 0, cellW: cw, cellH: 2 * cw, fontSize: cw / getCharRatio(), foreground: fg });
+}
+
+/** Pick a cell size so the whole drawing fits; each cell is 2:1 tall. Then redraw. */
 function fitOutput() {
   if (!state.result) return;
-  if (!charRatio) charRatio = measureCharRatio();
+  const ratio = getCharRatio();
   els.stage.classList.toggle('actual', state.view === 'actual');
+  const lineHeight = ratio / CHAR_ASPECT; // in em
+  let size; // font size in CSS px
   if (state.view === 'actual') {
-    els.output.style.fontSize = `${ACTUAL_FONT_SIZE}px`;
-    els.output.style.lineHeight = String(charRatio / CHAR_ASPECT);
-    return;
+    size = ACTUAL_FONT_SIZE;
+  } else {
+    const style = getComputedStyle(els.stage);
+    const availW = els.stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const availH = els.stage.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    const { cols, rows } = state.result;
+    size = Math.max(1, Math.floor(Math.min(availW / (cols * ratio), availH / (rows * lineHeight)) * 100) / 100);
   }
-  const style = getComputedStyle(els.stage);
-  const availW = els.stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-  const availH = els.stage.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
-  const lineHeight = charRatio / CHAR_ASPECT; // in em
-  const { cols, rows } = state.result;
-  const size = Math.min(availW / (cols * charRatio), availH / (rows * lineHeight));
-  els.output.style.fontSize = `${Math.max(1, Math.floor(size * 100) / 100)}px`;
+  els.output.style.fontSize = `${size}px`;
   els.output.style.lineHeight = String(lineHeight);
+  state.previewCell = size * ratio;
+  showResult();
 }
 
 function refreshUI() {
-  const hasImage = !!state.base;
+  const isVideo = state.source === 'video';
+  const hasSource = isVideo || !!state.base;
   const hasResult = state.converted && !!state.result;
+  const colored = hasResult && !!state.result.colors;
+  const job = state.exporting;
 
-  els.preview.hidden = !hasImage;
-  els.dropHint.hidden = hasImage;
-  els.fileMeta.textContent = hasImage ? state.fileLabel : '';
+  els.preview.hidden = !(hasSource && !isVideo);
+  els.video.hidden = !isVideo;
+  els.dropHint.hidden = hasSource;
+  els.dropZone.classList.toggle('locked', !!job);
+  els.fileMeta.textContent = hasSource ? state.fileLabel : '';
   els.error.hidden = !state.error;
   els.error.textContent = state.error ? t(state.error) : '';
 
-  els.convertBtn.disabled = !hasImage || state.converted;
+  els.convertBtn.hidden = isVideo;
+  els.convertBtn.disabled = !hasSource || state.converted || !!job;
   els.copyBtn.disabled = !hasResult;
   els.downloadBtn.disabled = !hasResult;
-  els.pngBtn.disabled = !hasResult;
+  els.imageBtn.disabled = !hasResult;
 
-  els.output.hidden = !hasResult;
+  els.output.hidden = !hasResult || colored;
+  els.colorOutput.hidden = !colored;
+  els.stage.classList.toggle('dark', colored && state.result.invert);
   els.placeholder.hidden = hasResult;
-  els.placeholder.textContent = hasImage ? t('phReady') : t('phEmpty');
+  els.placeholder.textContent = isVideo ? t('phLoading') : hasSource ? t('phReady') : t('phEmpty');
   els.dims.textContent = hasResult ? t('dims', { cols: state.result.cols, rows: state.result.rows }) : '';
 
   const custom = state.charsetChoice === 'custom';
@@ -315,10 +537,57 @@ function refreshUI() {
   els.charsetPreview.textContent = `“${rampFor(state.opts)}”`;
   els.blocksNote.hidden = state.charsetChoice !== 'blocks';
   els.edgeControls.classList.toggle('disabled', !state.opts.edge);
-  els.edgeOnly.disabled = !state.opts.edge;
-  els.edgeThreshold.disabled = !state.opts.edge;
+  if (!job) {
+    els.edgeOnly.disabled = !state.opts.edge;
+    els.edgeThreshold.disabled = !state.opts.edge;
+  }
+
+  els.videoBar.hidden = !isVideo;
+  if (isVideo) refreshVideoBar();
 }
 
+function refreshVideoBar() {
+  const job = state.exporting;
+  const v = els.video;
+  setI18n(els.playBtn, v.paused ? 'play' : 'pause');
+  els.playBtn.disabled = !!job;
+  els.seek.disabled = !!job;
+  els.exportControls.hidden = !!job;
+  els.exportStatus.hidden = !job;
+  els.exportBtn.disabled = !state.recorderFormat;
+  els.exportFps.disabled = !state.recorderFormat;
+  const info = [state.recorderFormat ? t('exportInfo', { fmt: state.recorderFormat.ext.toUpperCase() }) : t('exportUnsupported')];
+  if (state.recorderFormat && v.duration > VIDEO_MAX_SECONDS) info.push(t('exportTruncated', { max: VIDEO_MAX_SECONDS }));
+  els.exportInfo.textContent = info.join(state.lang === 'zh' ? '；' : '. ');
+  if (job) {
+    const done = Math.min(job.elapsed, job.plan.duration);
+    els.exportBar.value = job.plan.duration ? done / job.plan.duration : 0;
+    els.exportText.textContent = t('exportProgress', { done: done.toFixed(1), total: job.plan.duration.toFixed(1) });
+    const hints = [t('exportForeground')];
+    if (job.plan.truncated) hints.unshift(t('exportTruncated', { max: VIDEO_MAX_SECONDS }));
+    if (job.backgrounded) hints.push(t('exportBackground'));
+    els.exportHint.textContent = hints.join(state.lang === 'zh' ? '；' : '. ');
+  }
+  updateTime();
+}
+
+function updateTime() {
+  const v = els.video;
+  const dur = Number.isFinite(v.duration) ? v.duration : 0;
+  els.seek.max = String(dur || 1);
+  if (!seeking) els.seek.value = String(v.currentTime);
+  els.timeText.textContent = `${formatTime(v.currentTime)} / ${formatTime(dur)}`;
+}
+
+function formatTime(sec) {
+  const s = Math.max(0, Math.floor(sec || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function setI18n(el, key) {
+  el.dataset.i18n = key;
+  el.textContent = t(key);
+}
 
 function applyLanguage() {
   document.documentElement.lang = state.lang === 'zh' ? 'zh-CN' : 'en';
@@ -339,9 +608,12 @@ function syncControls() {
   els.customRamp.value = state.customInput;
   els.invert.checked = state.opts.invert;
   els.dither.checked = state.opts.dither;
+  els.color.checked = state.opts.color;
   els.edge.checked = state.opts.edge;
   els.edgeOnly.checked = state.opts.edgeOnly;
   els.pngScale.value = String(state.pngScale);
+  els.imageFormat.value = state.imageFormat;
+  els.exportFps.value = String(state.exportFps);
   for (const id of SLIDERS) {
     $(id).value = state.opts[id];
     updateSliderLabel(id);
@@ -353,34 +625,37 @@ function updateSliderLabel(id) {
   $(`${id}Val`).textContent = id === 'gamma' ? v.toFixed(2) : String(v);
 }
 
-/* ---------- Loading images ---------- */
+/* ---------- Loading files ---------- */
+
+function showError(key) {
+  state.error = key;
+  refreshUI();
+}
 
 async function loadFile(file, fromPaste) {
-  if (!file) return;
-  if (HEIC_TYPES.includes(file.type) || /\.hei[cf]$/i.test(file.name)) {
-    state.error = 'errHeic';
-    refreshUI();
-    return;
-  }
-  if (!ALLOWED_TYPES.includes(file.type)) {
-    state.error = 'errType';
-    refreshUI();
-    return;
-  }
+  if (!file || state.exporting) return;
+  const kind = classifyMedia(file);
+  if (kind === 'heic') return showError('errHeic');
+  if (kind === 'video' && !fromPaste) return loadVideo(file);
+  if (kind !== 'image') return showError('errType');
+  return loadImage(file, fromPaste);
+}
+
+async function loadImage(file, fromPaste) {
   let bitmap;
   try {
     bitmap = await createImageBitmap(file);
   } catch {
-    state.error = 'errLoad';
-    refreshUI();
-    return;
+    return showError('errLoad');
   }
+  stopVideo();
 
   if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
   state.previewUrl = URL.createObjectURL(file);
   els.preview.src = state.previewUrl;
 
   const srcW = bitmap.width, srcH = bitmap.height;
+  state.source = 'image';
   state.base = makeBase(bitmap);
   bitmap.close();
   state.fileBase = fromPaste ? null : file.name.replace(/\.[^.]+$/, '') || null;
@@ -391,6 +666,115 @@ async function loadFile(file, fromPaste) {
   state.error = null;
   els.output.textContent = '';
   refreshUI();
+}
+
+/** Resolve once the element fires one of the ok events, reject on 'error'. */
+function waitFor(el, okEvents) {
+  return new Promise((resolve, reject) => {
+    const done = (fn) => (e) => { cleanup(); fn(e); };
+    const ok = done(resolve), bad = done(() => reject(new Error('media error')));
+    const cleanup = () => {
+      okEvents.forEach((ev) => el.removeEventListener(ev, ok));
+      el.removeEventListener('error', bad);
+    };
+    okEvents.forEach((ev) => el.addEventListener(ev, ok));
+    el.addEventListener('error', bad);
+  });
+}
+
+/**
+ * Load a video into a fresh <video>; the loading result decides whether the browser can play
+ * it (canPlayType is too unreliable for .mov). On failure the current source stays as it is.
+ */
+async function loadVideo(file) {
+  const url = URL.createObjectURL(file);
+  const v = makeMutedVideo();
+  v.id = 'videoPreview';
+  v.loop = true;
+  try {
+    v.src = url;
+    await waitFor(v, ['loadedmetadata']);
+    if (!v.videoWidth || !v.videoHeight) throw new Error('no picture');
+    // WebM files written by MediaRecorder often report an infinite duration until the end has
+    // been read; seeking far past the end makes the browser find the real one.
+    if (!Number.isFinite(v.duration)) {
+      v.currentTime = 1e9;
+      await waitFor(v, ['seeked']);
+      v.currentTime = 0;
+      await waitFor(v, ['seeked']);
+    }
+  } catch {
+    v.removeAttribute('src');
+    v.load();
+    URL.revokeObjectURL(url);
+    return showError('errVideo');
+  }
+
+  stopVideo();
+  els.video.replaceWith(v);
+  els.video = v;
+  bindVideoEvents(v);
+  state.videoUrl = url;
+  state.source = 'video';
+  state.base = null;
+  state.cache = null;
+  if (state.previewUrl) { URL.revokeObjectURL(state.previewUrl); state.previewUrl = null; }
+  els.preview.removeAttribute('src');
+  state.fileBase = file.name.replace(/\.[^.]+$/, '') || null;
+  state.fileLabel = `${file.name} · ${v.videoWidth} × ${v.videoHeight} · ${formatTime(v.duration)}`;
+  state.converted = true;
+  state.result = null;
+  state.range = null;
+  state.error = null;
+  els.output.textContent = '';
+  refreshUI();
+  startFrameLoop(v);
+  v.play().catch(() => refreshUI());
+}
+
+/** Stop the video preview and release its object URL (when switching to another file). */
+function stopVideo() {
+  state.frameLoop = null;
+  if (!state.videoUrl) return;
+  const v = els.video;
+  v.pause();
+  v.removeAttribute('src');
+  v.load();
+  URL.revokeObjectURL(state.videoUrl);
+  state.videoUrl = null;
+  state.range = null;
+}
+
+/**
+ * Preview loop: one conversion per presented video frame (requestVideoFrameCallback, or
+ * requestAnimationFrame when the video time has moved). Conversion is synchronous, so frames
+ * that arrive while one is being drawn are skipped instead of queued: slow devices drop frames.
+ */
+function startFrameLoop(v) {
+  const token = {};
+  state.frameLoop = token;
+  const rvfc = typeof v.requestVideoFrameCallback === 'function';
+  let lastTime = -1;
+  const step = () => {
+    if (state.frameLoop !== token) return;
+    if (!v.paused && !state.exporting && (rvfc || v.currentTime !== lastTime)) {
+      lastTime = v.currentTime;
+      render();
+    }
+    next();
+  };
+  const next = () => (rvfc ? v.requestVideoFrameCallback(step) : requestAnimationFrame(step));
+  next();
+}
+
+let seeking = false;
+function bindVideoEvents(v) {
+  v.addEventListener('loadeddata', () => scheduleRender());
+  v.addEventListener('seeked', () => { state.range = null; scheduleRender(); updateTime(); });
+  v.addEventListener('play', () => refreshVideoBar());
+  v.addEventListener('pause', () => refreshVideoBar());
+  v.addEventListener('timeupdate', updateTime);
+  v.addEventListener('durationchange', updateTime);
 }
 
 /* ---------- Clipboard & download ---------- */
@@ -438,10 +822,9 @@ function downloadResult() {
   saveBlob(new Blob([state.result.lines.join('\n')], { type: 'text/plain;charset=utf-8' }), 'txt');
 }
 
-/** Draw the drawing on screen cell by cell (never whole lines) so every glyph sits on the grid. */
-function renderPng(result, invert, scale) {
-  const ratio = charRatio || measureCharRatio();
-  const L = pngLayout({ cols: result.cols, rows: result.rows, invert, scale, charRatio: ratio, baseFontSize: PNG_BASE_FONT });
+/** Draw a result onto a new canvas laid out by pngLayout (black-and-white or per-cell colour). */
+function renderImage(result, scale) {
+  const L = pngLayout({ cols: result.cols, rows: result.rows, invert: result.invert, scale, charRatio: getCharRatio(), baseFontSize: PNG_BASE_FONT });
   if (!L.ok) return { layout: L, canvas: null };
   const canvas = document.createElement('canvas');
   canvas.width = L.width;
@@ -449,45 +832,151 @@ function renderPng(result, invert, scale) {
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = L.background;
   ctx.fillRect(0, 0, L.width, L.height);
-  ctx.fillStyle = L.foreground;
-  ctx.font = `${L.fontSize}px ${FONT_STACK}`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  result.lines.forEach((line, row) => {
-    const y = L.padding + row * L.cellH;
-    Array.from(line).forEach((ch, col) => {
-      if (ch === ' ') return;
-      const x = L.padding + col * L.cellW;
-      const block = BLOCK_FILLS[ch];
-      if (block) {
-        const [bx, by, bw, bh] = block.rect;
-        ctx.globalAlpha = block.alpha;
-        ctx.fillRect(x + bx * L.cellW, y + by * L.cellH, bw * L.cellW, bh * L.cellH);
-        ctx.globalAlpha = 1;
-      } else {
-        ctx.fillText(ch, x + L.cellW / 2, y + L.cellH / 2);
-      }
-    });
-  });
+  drawCells(ctx, result, cellsOf(L));
   return { layout: L, canvas };
 }
 
-async function downloadPng() {
+async function downloadImage() {
   if (!state.result) return;
-  const result = state.result;
-  const invert = state.opts.invert;
+  const result = state.result; // the frame on screen at the moment of the click
+  const fmt = imageFormat(state.imageFormat);
   if (document.fonts) await document.fonts.ready;
-  const { layout, canvas } = renderPng(result, invert, state.pngScale);
-  if (!canvas) { showPngNote(t('pngTooBig')); return; }
-  if (layout.reduced) showPngNote(t('pngReduced', { scale: layout.scale.toFixed(1) }));
-  canvas.toBlob((blob) => { if (blob) saveBlob(blob, 'png'); else showPngNote(t('pngTooBig')); }, 'image/png');
+  const { layout, canvas } = renderImage(result, state.pngScale);
+  if (!canvas) { showNote(t('pngTooBig')); return; }
+  if (layout.reduced) showNote(t('pngReduced', { scale: layout.scale.toFixed(1) }));
+  canvas.toBlob((blob) => {
+    if (!blob) { showNote(t('pngTooBig')); return; }
+    // Browsers that can't encode a type silently return PNG instead: say so, don't save it.
+    if (blob.type !== fmt.mime) { showNote(t('errImageFormat', { fmt: els.imageFormat.selectedOptions[0].textContent })); return; }
+    saveBlob(blob, fmt.ext);
+  }, fmt.mime, fmt.quality);
 }
 
-function showPngNote(text) {
+function showNote(text) {
   els.pngNote.textContent = text;
   els.pngNote.hidden = false;
   clearTimeout(els.pngNote._timer);
   els.pngNote._timer = setTimeout(() => { els.pngNote.hidden = true; }, 4000);
+}
+
+/* ---------- Video export ---------- */
+
+function detectRecorder() {
+  if (typeof MediaRecorder === 'undefined' || typeof HTMLCanvasElement.prototype.captureStream !== 'function') return null;
+  if (typeof MediaRecorder.isTypeSupported !== 'function') return null;
+  return pickRecorderFormat((type) => MediaRecorder.isTypeSupported(type));
+}
+
+/** Disable every option and file input while exporting, so the recording can't change midway. */
+function lockControls(locked) {
+  els.controls.querySelectorAll('input, button, select, textarea').forEach((el) => { el.disabled = locked; });
+  els.dropZone.tabIndex = locked ? -1 : 0;
+  refreshUI();
+}
+
+/**
+ * Record the drawing of the whole video (up to VIDEO_MAX_SECONDS) in real time: a separate muted
+ * <video> plays from 0 at 1×, every frame is converted onto a canvas whose captureStream feeds
+ * MediaRecorder. Options are frozen at the start. No audio track.
+ */
+async function exportVideo() {
+  const fmt = state.recorderFormat;
+  const src = els.video;
+  if (!fmt || state.exporting || state.source !== 'video') return;
+  const plan = framePlan({ duration: src.duration, fps: state.exportFps });
+  if (!plan.ok) { showNote(t('exportFailed')); return; }
+
+  const opts = { ...state.opts };
+  if (document.fonts) await document.fonts.ready;
+  const rows = computeRows(src.videoWidth, src.videoHeight, opts.width);
+  const L = videoLayout({ cols: opts.width, rows, invert: opts.invert, scale: VIDEO_EXPORT_SCALE, charRatio: getCharRatio(), baseFontSize: PNG_BASE_FONT });
+  if (!L.ok) { showNote(t('exportTooBig')); return; }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = L.width;
+  canvas.height = L.height;
+  const ctx = canvas.getContext('2d');
+  const v = makeMutedVideo();
+  v.className = 'offscreen-video';
+  document.body.appendChild(v);
+
+  const job = { plan, elapsed: 0, canceled: false, failed: false, backgrounded: false, recorder: null, stream: null, finish: null };
+  const wasPlaying = !src.paused;
+  state.exporting = job;
+  src.pause();
+  lockControls(true);
+
+  const sampler = makeFrameSampler();
+  let range = null;
+  const drawFrame = () => {
+    const sample = sampler(v, opts.width);
+    range = smoothRange(range, stretchRange(sample, opts));
+    const r = convertSample(sample, opts, range);
+    ctx.fillStyle = L.background;
+    ctx.fillRect(0, 0, L.width, L.height);
+    drawCells(ctx, r, cellsOf(L));
+  };
+
+  const chunks = [];
+  try {
+    v.src = state.videoUrl;
+    await waitFor(v, ['loadeddata']);
+    drawFrame();
+    job.stream = canvas.captureStream(state.exportFps);
+    const rec = new MediaRecorder(job.stream, { mimeType: fmt.mimeType, videoBitsPerSecond: VIDEO_BITRATE });
+    job.recorder = rec;
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    const stopped = new Promise((resolve) => { rec.onstop = resolve; });
+    rec.onerror = () => { job.failed = true; job.finish(); };
+    job.finish = () => {
+      if (rec.state !== 'inactive') rec.stop();
+      v.pause();
+    };
+    rec.start(1000);
+    await v.play();
+
+    // requestAnimationFrame, not requestVideoFrameCallback: browsers skip video frame callbacks
+    // for a video that isn't composited, and the export video is invisible. rAF stops in a
+    // background tab, so there a (throttled) timer keeps frames coming instead of one frozen frame.
+    let lastTime = -1;
+    const step = () => {
+      if (rec.state === 'inactive') return;
+      if (v.currentTime >= plan.duration || v.ended) { job.finish(); return; }
+      if (v.currentTime !== lastTime) {
+        lastTime = v.currentTime;
+        drawFrame();
+        job.elapsed = v.currentTime;
+        refreshVideoBar();
+      }
+      if (document.hidden) setTimeout(step, 1000 / state.exportFps); else requestAnimationFrame(step);
+    };
+    v.addEventListener('ended', () => job.finish());
+    v.addEventListener('error', () => { job.failed = true; job.finish(); });
+    step();
+    await stopped;
+  } catch {
+    job.failed = true;
+    if (job.recorder && job.recorder.state !== 'inactive') job.recorder.stop();
+  }
+
+  if (job.stream) job.stream.getTracks().forEach((tr) => tr.stop());
+  v.pause();
+  v.removeAttribute('src');
+  v.load();
+  v.remove();
+  state.exporting = null;
+  lockControls(false);
+  if (job.failed) showNote(t('exportFailed'));
+  else if (!job.canceled && chunks.length) saveBlob(new Blob(chunks, { type: fmt.mimeType.split(';')[0] }), fmt.ext);
+  else if (!job.canceled) showNote(t('exportFailed'));
+  if (wasPlaying && state.source === 'video') els.video.play().catch(() => refreshUI());
+}
+
+function cancelExport() {
+  const job = state.exporting;
+  if (!job) return;
+  job.canceled = true;
+  if (job.finish) job.finish();
 }
 
 /** Apply the custom ramp box: render if valid, otherwise keep the drawing on screen. */
@@ -510,6 +999,7 @@ function bindEvents() {
     els.fileInput.value = '';
   });
   els.dropZone.addEventListener('keydown', (e) => {
+    if (state.exporting) return;
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); els.fileInput.click(); }
   });
 
@@ -519,6 +1009,7 @@ function bindEvents() {
   window.addEventListener('dragenter', (e) => {
     if (!hasFiles(e)) return;
     e.preventDefault();
+    if (state.exporting) return;
     dragDepth++;
     els.dragOverlay.hidden = false;
   });
@@ -536,7 +1027,7 @@ function bindEvents() {
     loadFile(e.dataTransfer.files[0], false);
   });
 
-  // Paste an image from the clipboard.
+  // Paste an image from the clipboard (images only, never video).
   document.addEventListener('paste', (e) => {
     const item = Array.from(e.clipboardData?.items || []).find((it) => it.kind === 'file' && it.type.startsWith('image/'));
     if (!item) return;
@@ -568,6 +1059,7 @@ function bindEvents() {
   });
   els.invert.addEventListener('change', () => { state.opts.invert = els.invert.checked; scheduleRender(); });
   els.dither.addEventListener('change', () => { state.opts.dither = els.dither.checked; scheduleRender(); });
+  els.color.addEventListener('change', () => { state.opts.color = els.color.checked; scheduleRender(); });
   els.edge.addEventListener('change', () => { state.opts.edge = els.edge.checked; refreshUI(); scheduleRender(); });
   els.edgeOnly.addEventListener('change', () => { state.opts.edgeOnly = els.edgeOnly.checked; scheduleRender(); });
   document.querySelectorAll('input[name="view"]').forEach((r) => r.addEventListener('change', () => {
@@ -575,6 +1067,8 @@ function bindEvents() {
     fitOutput();
   }));
   els.pngScale.addEventListener('change', () => { state.pngScale = Number(els.pngScale.value); });
+  els.imageFormat.addEventListener('change', () => { state.imageFormat = els.imageFormat.value; });
+  els.exportFps.addEventListener('change', () => { state.exportFps = Number(els.exportFps.value); });
 
   for (const id of SLIDERS) {
     $(id).addEventListener('input', () => {
@@ -591,7 +1085,26 @@ function bindEvents() {
 
   els.copyBtn.addEventListener('click', copyResult);
   els.downloadBtn.addEventListener('click', downloadResult);
-  els.pngBtn.addEventListener('click', downloadPng);
+  els.imageBtn.addEventListener('click', downloadImage);
+
+  // Video transport.
+  els.playBtn.addEventListener('click', () => {
+    const v = els.video;
+    if (v.paused) v.play().catch(() => refreshVideoBar()); else v.pause();
+  });
+  els.seek.addEventListener('input', () => {
+    seeking = true;
+    els.video.currentTime = Number(els.seek.value);
+  });
+  els.seek.addEventListener('change', () => { seeking = false; });
+  els.exportBtn.addEventListener('click', exportVideo);
+  els.cancelExportBtn.addEventListener('click', cancelExport);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && state.exporting) {
+      state.exporting.backgrounded = true;
+      refreshVideoBar();
+    }
+  });
 
   els.langToggle.addEventListener('click', () => {
     state.lang = state.lang === 'zh' ? 'en' : 'zh';
@@ -603,7 +1116,9 @@ function bindEvents() {
 
 /* ---------- Boot ---------- */
 
+state.recorderFormat = detectRecorder();
 syncControls();
 bindEvents();
+bindVideoEvents(els.video);
 applyLanguage();
 if (document.fonts) document.fonts.ready.then(() => { charRatio = measureCharRatio(); fitOutput(); });
