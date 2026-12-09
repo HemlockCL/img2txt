@@ -1,8 +1,8 @@
 'use strict';
 
 const {
-  CHAR_ASPECT, PNG_MAX_SIDE, PNG_MAX_PIXELS, VIDEO_MAX_SECONDS,
-  computeRows, convertGrid, rampFor, validateRamp, pngLayout, atlasChars, blockRect,
+  VIDEO_MAX_SECONDS,
+  computeRows, convertGrid, rampFor, validateRamp, pngLayout, previewLayout, atlasChars, blockRect,
   stretchRange, smoothRange, cellColors, classifyMedia, imageFormat, framePlan, videoLayout, pickRecorderFormat,
 } = Img2txtCore;
 
@@ -66,6 +66,10 @@ const STRINGS = {
     viewFit: '适应窗口',
     viewActual: '原始大小',
     viewLabel: '查看方式',
+    zoomLabel: '缩放',
+    zoomReduced: '画面超出浏览器画布上限，缩放已降为 {zoom}%',
+    zoomShrunk: '画面超出浏览器画布上限，已缩小显示',
+    previewLabel: '字符画预览，{cols} × {rows}',
     downloadImage: '下载图片',
     imageFormatLabel: '图片格式',
     pngScaleLabel: '图片清晰度',
@@ -141,6 +145,10 @@ const STRINGS = {
     viewFit: 'Fit',
     viewActual: 'Actual size',
     viewLabel: 'View',
+    zoomLabel: 'Zoom',
+    zoomReduced: 'Too large for the browser canvas; zoom lowered to {zoom}%',
+    zoomShrunk: 'Too large for the browser canvas; shown smaller',
+    previewLabel: 'Text art preview, {cols} × {rows}',
     downloadImage: 'Download image',
     imageFormatLabel: 'Image format',
     pngScaleLabel: 'Image resolution',
@@ -457,6 +465,7 @@ const state = {
   customInput: '',     // raw text of the custom ramp box (memory only, never stored)
   rampError: null,     // i18n key of the custom ramp problem, if any
   view: 'fit',         // 'fit' | 'actual'
+  zoom: 1,             // chosen zoom step of the actual view (1–4), kept while in fit
   pngScale: 2,
   imageFormat: 'png',  // 'png' | 'jpg' | 'webp'
   exportFps: 24,
@@ -471,7 +480,7 @@ const state = {
   cache: null,         // { cols, sample } of the current image
   range: null,         // smoothed auto-contrast range of the playing video
   frameLoop: null,     // token of the running preview loop
-  previewCell: null,   // device-pixel cell width of the colour preview, set by fitOutput
+  preview: null,       // previewLayout of the preview canvas, set by layoutPreview
   recorderFormat: null,
   exporting: null,     // the running video export job
   error: null,
@@ -484,7 +493,7 @@ const els = {
   charsetPreview: $('charsetPreview'), blocksNote: $('blocksNote'),
   invert: $('invert'), dither: $('dither'), color: $('color'), resetBtn: $('resetBtn'),
   copyBtn: $('copyBtn'), downloadBtn: $('downloadBtn'), dims: $('dims'),
-  stage: $('stage'), output: $('output'), colorOutput: $('colorOutput'), placeholder: $('placeholder'),
+  stage: $('stage'), output: $('output'), zoomNote: $('zoomNote'), placeholder: $('placeholder'),
   langToggle: $('langToggle'), dragOverlay: $('dragOverlay'),
   customBox: $('customBox'), customRamp: $('customRamp'), rampError: $('rampError'),
   edge: $('edge'), edgeOnly: $('edgeOnly'), edgeControls: $('edgeControls'), edgeThreshold: $('edgeThreshold'),
@@ -536,21 +545,10 @@ function render() {
   const layoutChanged = !prev || prev.cols !== r.cols || prev.rows !== r.rows || !prev.colors !== !r.colors || prev.invert !== r.invert;
   if (layoutChanged) {
     refreshUI();
-    fitOutput();
+    layoutPreview();
   } else {
-    showResult();
+    paintPreview();
   }
-}
-
-/** Put state.result on screen: text in the <pre>, or the colour canvas. */
-function showResult() {
-  const r = state.result;
-  if (!r) return;
-  if (!r.colors) {
-    els.output.textContent = r.lines.join('\n');
-    return;
-  }
-  drawPreview();
 }
 
 let charRatio = null;
@@ -561,60 +559,79 @@ function measureCharRatio() {
 }
 const getCharRatio = () => charRatio || (charRatio = measureCharRatio());
 
-/** Colour preview: whole-device-pixel cells (so blocks tile), kept within mobile canvas limits. */
-function drawPreview() {
+/**
+ * Size and place the preview canvas from previewLayout, then paint it. The canvas has one canvas
+ * pixel per device pixel (never scaled by CSS) and its top-left corner is snapped to a whole
+ * device pixel, so every cell lands on the device pixel grid. Called when the drawing's size,
+ * the stage size, the device pixel ratio, the view, the zoom or the font changes.
+ */
+function layoutPreview() {
   const r = state.result;
-  const canvas = els.colorOutput;
-  if (!r || !state.previewCell) return;
+  const canvas = els.output;
+  els.stage.classList.toggle('actual', state.view === 'actual');
+  if (!r || canvas.hidden) { state.preview = null; refreshZoomNote(); return; }
   const dpr = window.devicePixelRatio || 1;
-  const { cols, rows } = r;
-  const cssCell = state.previewCell;
-  const wanted = Math.max(1, Math.floor(cssCell * dpr));
-  const cap = Math.floor(Math.min(PNG_MAX_SIDE / cols, PNG_MAX_SIDE / (2 * rows), Math.sqrt(PNG_MAX_PIXELS / (2 * cols * rows))));
-  const cw = Math.max(1, Math.min(wanted, cap));
-  const w = cols * cw, h = rows * 2 * cw;
-  if (canvas.width !== w || canvas.height !== h) {
-    canvas.width = w;
-    canvas.height = h;
+  const style = getComputedStyle(els.stage);
+  const padX = parseFloat(style.paddingLeft), padY = parseFloat(style.paddingTop);
+  const availW = Math.max(1, els.stage.clientWidth - padX - parseFloat(style.paddingRight));
+  const availH = Math.max(1, els.stage.clientHeight - padY - parseFloat(style.paddingBottom));
+  const L = previewLayout({
+    cols: r.cols, rows: r.rows, availWidth: availW, availHeight: availH, dpr,
+    charRatio: getCharRatio(), view: state.view, zoom: state.zoom, baseFontSize: ACTUAL_FONT_SIZE,
+  });
+  state.preview = L;
+  if (canvas.width !== L.canvasWidth || canvas.height !== L.canvasHeight) {
+    canvas.width = L.canvasWidth;
+    canvas.height = L.canvasHeight;
   }
-  // Shown at one canvas pixel per device pixel; only a canvas capped by the size limits is scaled up.
-  const shown = cw < wanted ? cssCell : cw / dpr;
-  canvas.style.width = `${cols * shown}px`;
-  canvas.style.height = `${2 * rows * shown}px`;
-  const ctx = canvas.getContext('2d');
-  const { bg, fg } = colorsFor(r.invert);
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, w, h);
-  renderCells(ctx, r, { x: 0, y: 0, cellW: cw, cellH: 2 * cw, fontSize: cw / getCharRatio(), foreground: fg });
+  canvas.style.width = `${L.cssWidth}px`;
+  canvas.style.height = `${L.cssHeight}px`;
+  // Centre the leftover space (none when a zoomed actual view is larger than the stage), with the
+  // canvas's page position snapped to a whole device pixel.
+  // Document coordinates, so the snap still holds after the page scrolls (narrow screens).
+  const rect = els.stage.getBoundingClientRect();
+  const cx = rect.left + window.scrollX + els.stage.clientLeft + padX;
+  const cy = rect.top + window.scrollY + els.stage.clientTop + padY;
+  const snap = (origin, offset) => Math.round((origin + offset) * dpr) / dpr - origin;
+  canvas.style.marginLeft = `${snap(cx, Math.max(0, (availW - L.cssWidth) / 2))}px`;
+  canvas.style.marginTop = `${snap(cy, Math.max(0, (availH - L.cssHeight) / 2))}px`;
+  refreshZoomNote();
+  paintPreview();
 }
 
-/** Pick a cell size so the whole drawing fits; each cell is 2:1 tall. Then redraw. */
-function fitOutput() {
-  if (!state.result) return;
-  const ratio = getCharRatio();
-  els.stage.classList.toggle('actual', state.view === 'actual');
-  const lineHeight = ratio / CHAR_ASPECT; // in em
-  let size; // font size in CSS px
-  if (state.view === 'actual') {
-    size = ACTUAL_FONT_SIZE;
-  } else {
-    const style = getComputedStyle(els.stage);
-    const availW = els.stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-    const availH = els.stage.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
-    const { cols, rows } = state.result;
-    size = Math.max(1, Math.floor(Math.min(availW / (cols * ratio), availH / (rows * lineHeight)) * 100) / 100);
-  }
-  els.output.style.fontSize = `${size}px`;
-  els.output.style.lineHeight = String(lineHeight);
-  state.previewCell = size * ratio;
-  showResult();
+/** Draw state.result onto the preview canvas at the current layout. Runs on every video frame. */
+function paintPreview() {
+  const r = state.result, L = state.preview;
+  if (!r || els.output.hidden) return;
+  if (!L || L.canvasWidth !== r.cols * L.cellW || L.canvasHeight !== r.rows * L.cellH) { layoutPreview(); return; }
+  const ctx = els.output.getContext('2d');
+  const { bg, fg } = colorsFor(r.invert);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, L.canvasWidth, L.canvasHeight);
+  renderCells(ctx, r, { x: 0, y: 0, cellW: L.cellW, cellH: L.cellH, fontSize: L.fontSize, foreground: fg });
+}
+
+/** The "zoom lowered" line under the toolbar; only the actual view can be reduced. */
+function refreshZoomNote() {
+  const L = state.preview;
+  const show = state.view === 'actual' && !!L && L.reduced;
+  els.zoomNote.hidden = !show;
+  if (!show) { els.zoomNote.textContent = ''; return; }
+  // Below 100% there is no zoom step left to name: the cells were shrunk to fit the limits.
+  const at100 = Math.max(1, Math.round(getCharRatio() * ACTUAL_FONT_SIZE * (window.devicePixelRatio || 1)));
+  els.zoomNote.textContent = L.cellW < at100 ? t('zoomShrunk') : t('zoomReduced', { zoom: L.zoom * 100 });
+}
+
+/** Re-layout when the device pixel ratio changes (browser zoom, moving to another screen). */
+function watchPixelRatio() {
+  matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`)
+    .addEventListener('change', () => { layoutPreview(); watchPixelRatio(); }, { once: true });
 }
 
 function refreshUI() {
   const isVideo = state.source === 'video';
   const hasSource = isVideo || !!state.base;
   const hasResult = state.converted && !!state.result;
-  const colored = hasResult && !!state.result.colors;
   const job = state.exporting;
 
   els.preview.hidden = !(hasSource && !isVideo);
@@ -631,9 +648,11 @@ function refreshUI() {
   els.downloadBtn.disabled = !hasResult;
   els.imageBtn.disabled = !hasResult;
 
-  els.output.hidden = !hasResult || colored;
-  els.colorOutput.hidden = !colored;
-  els.stage.classList.toggle('dark', colored && state.result.invert);
+  els.output.hidden = !hasResult;
+  els.stage.classList.toggle('dark', hasResult && state.result.invert);
+  if (hasResult) els.output.setAttribute('aria-label', t('previewLabel', { cols: state.result.cols, rows: state.result.rows }));
+  document.querySelectorAll('input[name="zoom"]').forEach((el) => { el.disabled = state.view !== 'actual'; });
+  refreshZoomNote();
   els.placeholder.hidden = hasResult;
   els.placeholder.textContent = isVideo ? t('phLoading') : hasSource ? t('phReady') : t('phEmpty');
   els.dims.textContent = hasResult ? t('dims', { cols: state.result.cols, rows: state.result.rows }) : '';
@@ -714,6 +733,7 @@ function syncControls() {
   document.querySelector(`input[name="width"][value="${state.opts.width}"]`).checked = true;
   document.querySelector(`input[name="charset"][value="${state.charsetChoice}"]`).checked = true;
   document.querySelector(`input[name="view"][value="${state.view}"]`).checked = true;
+  document.querySelector(`input[name="zoom"][value="${state.zoom}"]`).checked = true;
   els.customRamp.value = state.customInput;
   els.invert.checked = state.opts.invert;
   els.dither.checked = state.opts.dither;
@@ -773,7 +793,6 @@ async function loadImage(file, fromPaste) {
   state.result = null;
   state.cache = null;
   state.error = null;
-  els.output.textContent = '';
   refreshUI();
 }
 
@@ -835,7 +854,6 @@ async function loadVideo(file) {
   state.result = null;
   state.range = null;
   state.error = null;
-  els.output.textContent = '';
   refreshUI();
   startFrameLoop(v);
   v.play().catch(() => refreshUI());
@@ -1173,7 +1191,12 @@ function bindEvents() {
   els.edgeOnly.addEventListener('change', () => { state.opts.edgeOnly = els.edgeOnly.checked; scheduleRender(); });
   document.querySelectorAll('input[name="view"]').forEach((r) => r.addEventListener('change', () => {
     state.view = r.value;
-    fitOutput();
+    refreshUI();
+    layoutPreview();
+  }));
+  document.querySelectorAll('input[name="zoom"]').forEach((r) => r.addEventListener('change', () => {
+    state.zoom = Number(r.value);
+    layoutPreview();
   }));
   els.pngScale.addEventListener('change', () => { state.pngScale = Number(els.pngScale.value); });
   els.imageFormat.addEventListener('change', () => { state.imageFormat = els.imageFormat.value; });
@@ -1220,7 +1243,8 @@ function bindEvents() {
     applyLanguage();
   });
 
-  new ResizeObserver(() => fitOutput()).observe(els.stage);
+  new ResizeObserver(() => layoutPreview()).observe(els.stage);
+  watchPixelRatio();
 }
 
 /* ---------- Boot ---------- */
@@ -1230,4 +1254,4 @@ syncControls();
 bindEvents();
 bindVideoEvents(els.video);
 applyLanguage();
-if (document.fonts) document.fonts.ready.then(() => { charRatio = measureCharRatio(); invalidateAtlases(); fitOutput(); });
+if (document.fonts) document.fonts.ready.then(() => { charRatio = measureCharRatio(); invalidateAtlases(); layoutPreview(); });

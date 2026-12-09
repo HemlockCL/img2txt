@@ -138,6 +138,12 @@
           <label><input type="radio" name="view" value="fit" checked><span data-i18n="viewFit">适应窗口</span></label>
           <label><input type="radio" name="view" value="actual"><span data-i18n="viewActual">原始大小</span></label>
         </div>
+        <div class="segmented zoom-toggle" role="radiogroup" data-i18n-label="zoomLabel" aria-label="缩放">
+          <label><input type="radio" name="zoom" value="1" checked disabled><span>100%</span></label>
+          <label><input type="radio" name="zoom" value="2" disabled><span>200%</span></label>
+          <label><input type="radio" name="zoom" value="3" disabled><span>300%</span></label>
+          <label><input type="radio" name="zoom" value="4" disabled><span>400%</span></label>
+        </div>
         <div class="toolbar-actions">
           <button id="copyBtn" class="btn" type="button" disabled data-i18n="copy">复制</button>
           <button id="downloadBtn" class="btn" type="button" disabled data-i18n="download">下载 .txt</button>
@@ -181,9 +187,9 @@
         </div>
       </div>
       <p id="pngNote" class="png-note" role="status" hidden></p>
+      <p id="zoomNote" class="png-note" role="status" hidden></p>
       <div id="stage" class="stage">
-        <pre id="output" class="output" hidden></pre>
-        <canvas id="colorOutput" class="color-output" hidden></canvas>
+        <canvas id="output" class="output" role="img" hidden></canvas>
         <p id="placeholder" class="placeholder"></p>
       </div>
     </section>

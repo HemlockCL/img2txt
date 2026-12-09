@@ -211,25 +211,25 @@ body {
   flex: 1;
   min-height: 0;
   position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   overflow: hidden;
   background: #ffffff;
   padding: 16px;
 }
-.output {
-  margin: 0;
-  font-family: var(--mono);
-  color: #000000;
-  white-space: pre;
-  font-kerning: none;
-  font-variant-ligatures: none;
-  letter-spacing: 0;
-}
-.color-output { display: block; }
+/* The preview canvas: sized and offset by app.js (one canvas pixel per device pixel). */
+.output { display: block; margin: 0; }
 .stage.dark { background: #000000; }
-.placeholder { margin: 0; color: var(--muted); font-size: 14px; }
+.placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  margin: 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+}
 
 /* ---------- Video bar ---------- */
 .video-bar {
@@ -250,11 +250,10 @@ body {
 .export-status .hint { flex: 1 1 100%; }
 .offscreen-video { position: fixed; left: 0; top: 0; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
 
-/* "Actual size" view: readable font, scroll both ways. */
-.stage.actual { display: block; overflow: auto; }
-.stage.actual .output { width: max-content; }
-.stage.actual .color-output { margin: 0 auto; }
-.stage.actual .placeholder { text-align: center; margin-top: 40px; }
+/* "Actual size" view: zoomable, scrolls both ways. */
+.stage.actual { overflow: auto; }
+.zoom-toggle span { padding: 6px 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.zoom-toggle input:disabled + span { opacity: .45; cursor: not-allowed; }
 
 /* ---------- Drag overlay ---------- */
 .drag-overlay {
@@ -288,7 +287,9 @@ body {
   .btn, .select { min-height: 44px; font-size: 14px; }
   .btn.small { min-height: 36px; }
   .segmented span { padding: 12px 4px; font-size: 14px; }
-  .view-toggle span { padding: 12px 10px; }
+  .view-toggle span, .zoom-toggle span { padding: 12px 10px; }
+  .zoom-toggle span { min-height: 44px; }
+  .placeholder { padding: 10px; }
   .check { min-height: 44px; }
   .check input { width: 20px; height: 20px; }
   .slider input { height: 32px; }
