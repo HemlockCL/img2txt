@@ -129,7 +129,7 @@ A warm, near-monochrome bench where the only colour is functional (focus and err
 - **Hairline** (`hairline`): All 1px borders and dividers: panels, buttons, segments, toolbar rule.
 - **Dashed Rule** (`dashed-rule`): The upload tray's dashed 1.5px outline, a step darker than hairline so the target reads.
 - **Tray** (`tray`) / **Tray Pressed** (`tray-pressed`): Upload tray at rest and on hover/drag-over.
-- **Print Black** (`print-black`): Text-art glyphs on the stage, and nowhere else.
+- **Print Black** (`print-black`): Text-art glyphs on the stage, and nowhere else. With Invert on in colour mode it is also the stage field behind the coloured glyphs.
 
 ### Functional
 - **Focus Blue** (`focus-blue`): 2px focus outlines only. The single cool hue in the system.
@@ -205,10 +205,16 @@ The signature selector for width, charset and view.
 
 ### Upload tray
 - **Style:** 180px (150px on mobile) Tray-coloured well, 1.5px dashed rule, 10px radius, centred hint stack (15px bold title, 13px instruction, 11px tracked format list).
-- **Hover / drag-over:** border goes Charcoal Ink and fill goes Tray Pressed over 0.15s. Once loaded it shows the image contained inside the well.
+- **Hover / drag-over:** border goes Charcoal Ink and fill goes Tray Pressed over 0.15s. Once loaded it shows the image, or the muted looping source video, contained inside the well. During a video export it dims to 60% and stops accepting files.
 
 ### Print stage
 - White field, 16px padding, Print Black mono glyphs with kerning, ligatures and letter-spacing disabled. Fit mode centres; Actual size scrolls. Empty state is a single centred Graphite sentence.
+- Colour mode swaps the text for a canvas drawn cell by cell: each glyph takes the average colour of its source cell (nudged away from the background so it stays visible), on white, or on a Print Black field when Invert is on. The colours come from the picture; the chrome stays monochrome.
+
+### Video bar
+- Shown only for a video source, ruled below the toolbar, 8px × 14px. Left: play/pause button, a flexible Charcoal Ink seek slider, tabular Caption time. Right: export button with frame-rate select and a Caption line naming the output format.
+- While exporting, the controls row is replaced by a thin Charcoal Ink progress bar, Caption progress text, a cancel button and the foreground/truncation hints. All option controls are disabled meanwhile.
+- Mobile: transport and export each take a full row; seek slider is 44px tall.
 
 ### Top bar
 - White strip ruled below, 12px × 20px. Left: `▓▒░` mono logo, wordmark, Graphite tagline on a shared baseline. Right: Graphite privacy line and the ghost language toggle.
@@ -226,7 +232,7 @@ The signature selector for width, charset and view.
 
 ### Don't:
 - **Don't** add shadows, gradients or glows to surfaces.
-- **Don't** introduce a brand hue; the art is the only image and it is black on white.
+- **Don't** introduce a brand hue; the art is the only image. It is black on white, or in colour mode carries the source picture's own colours.
 - **Don't** use pure black for UI text or fills.
 - **Don't** set labels, headings or buttons in monospace.
 - **Don't** add a second filled button next to the primary action.

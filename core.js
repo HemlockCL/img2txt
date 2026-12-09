@@ -24,25 +24,42 @@ function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-/** Stretch the histogram so the 1st..99th percentile of visible pixels spans 0..255. */
-function autoStretch(gray, alpha) {
+/** The 1st..99th percentile of visible pixels: the tone range that auto-contrast maps onto 0..255.
+ * A flat or fully transparent field gives the identity range { lo: 0, hi: 255 }. */
+function histogramRange(gray, alpha) {
   const hist = new Uint32Array(256);
   let count = 0;
   for (let i = 0; i < gray.length; i++) {
     if (alpha[i] >= 0.5) { hist[clamp(Math.round(gray[i]), 0, 255)]++; count++; }
   }
-  if (count === 0) return gray.slice();
+  if (count === 0) return { lo: 0, hi: 255 };
   const loTarget = count * 0.01;
   const hiTarget = count * 0.99;
   let lo = 0, hi = 255, acc = 0;
   for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc > loTarget) { lo = v; break; } }
   acc = 0;
   for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= hiTarget) { hi = v; break; } }
+  if (hi - lo < 1) return { lo: 0, hi: 255 };
+  return { lo, hi };
+}
+
+/** Map range.lo..range.hi onto 0..255. A range narrower than one level leaves the values as they are. */
+function applyStretch(gray, range) {
   const out = new Float32Array(gray.length);
-  if (hi - lo < 1) { out.set(gray); return out; }
+  const { lo, hi } = range;
+  if (!(hi - lo >= 1)) { out.set(gray); return out; }
   const scale = 255 / (hi - lo);
   for (let i = 0; i < gray.length; i++) out[i] = (gray[i] - lo) * scale;
   return out;
+}
+
+// Weight of the new frame when smoothing the auto-contrast range of a video (0..1).
+const STRETCH_SMOOTHING = 0.15;
+
+/** Exponential smoothing of the auto-contrast range between video frames; no previous frame → next. */
+function smoothRange(prev, next, k = STRETCH_SMOOTHING) {
+  if (!prev) return { lo: next.lo, hi: next.hi };
+  return { lo: prev.lo + (next.lo - prev.lo) * k, hi: prev.hi + (next.hi - prev.hi) * k };
 }
 
 /** Unsharp mask with a 3×3 blur. amount in 0..1 maps to strength 0..2. */
@@ -69,19 +86,33 @@ function sharpen(gray, cols, rows, amount) {
   return out;
 }
 
+/** Composite transparent pixels onto the background (white, or black when inverted). */
+function compositeGray(sample, invert) {
+  const { gray: rawGray, alpha } = sample;
+  const bg = invert ? 0 : 255;
+  const gray = new Float32Array(rawGray.length);
+  for (let i = 0; i < gray.length; i++) gray[i] = rawGray[i] * alpha[i] + bg * (1 - alpha[i]);
+  return gray;
+}
+
+/** The auto-contrast range of a sampled grid, as convertGrid would compute it. */
+function stretchRange(sample, opts) {
+  return histogramRange(compositeGray(sample, opts.invert), sample.alpha);
+}
+
 /**
  * Full tone pipeline. Returns brightness values 0..255 (255 = white).
  * opts: { brightness -100..100, contrast -100..100, gamma 0.2..3, sharpen 0..100, invert }
+ * range (optional): auto-contrast range to use instead of the grid's own.
  */
-function processGray(sample, opts) {
-  const { gray: rawGray, alpha, cols, rows } = sample;
+function processGray(sample, opts, range) {
+  const { alpha, cols, rows } = sample;
   const bg = opts.invert ? 0 : 255; // the brightness that maps to a space
 
   // Composite transparent pixels onto the background first, so edges behave.
-  const gray = new Float32Array(rawGray.length);
-  for (let i = 0; i < gray.length; i++) gray[i] = rawGray[i] * alpha[i] + bg * (1 - alpha[i]);
+  const gray = compositeGray(sample, opts.invert);
 
-  let v = autoStretch(gray, alpha);
+  let v = applyStretch(gray, range || histogramRange(gray, alpha));
   v = sharpen(v, cols, rows, opts.sharpen / 100);
 
   const c = opts.contrast * 2.55;
@@ -316,23 +347,148 @@ function pngLayout({ cols, rows, invert, scale, charRatio, baseFontSize = 14, ma
   };
 }
 
+/* ---------- Colour mode ---------- */
+
+// Colour mode keeps every glyph readable against the background: on white a colour is darkened
+// until its luma is at most COLOR_MAX_LUMA_ON_LIGHT, on black lightened until at least
+// COLOR_MIN_LUMA_ON_DARK. Luma is 0..255 (Rec. 601 weights, as for gray).
+const COLOR_MAX_LUMA_ON_LIGHT = 160;
+const COLOR_MIN_LUMA_ON_DARK = 100;
+
+const hex2 = (v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0');
+
+/**
+ * Per-cell drawing colour for colour mode: '#rrggbb', or null for a transparent cell.
+ * The colour is the cell's average RGB, untouched by the tone sliders (they only pick the
+ * characters). On white (invert off) too-light colours are scaled towards black; on black
+ * too-dark colours are mixed with white. Both keep the hue. A grid without r/g/b uses gray.
+ */
+function cellColors(sample, opts) {
+  const { gray, alpha } = sample;
+  const r = sample.r || gray, g = sample.g || gray, b = sample.b || gray;
+  const out = new Array(gray.length);
+  for (let i = 0; i < gray.length; i++) {
+    if (alpha[i] < TRANSPARENT_CUTOFF) { out[i] = null; continue; }
+    let R = r[i], G = g[i], B = b[i];
+    const y = 0.299 * R + 0.587 * G + 0.114 * B;
+    if (!opts.invert && y > COLOR_MAX_LUMA_ON_LIGHT) {
+      const k = COLOR_MAX_LUMA_ON_LIGHT / y;
+      R *= k; G *= k; B *= k;
+    } else if (opts.invert && y < COLOR_MIN_LUMA_ON_DARK) {
+      const t = (COLOR_MIN_LUMA_ON_DARK - y) / (255 - y);
+      R += (255 - R) * t; G += (255 - G) * t; B += (255 - B) * t;
+    }
+    out[i] = `#${hex2(R)}${hex2(G)}${hex2(B)}`;
+  }
+  return out;
+}
+
+/* ---------- Media input ---------- */
+
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/bmp', 'image/x-ms-bmp'];
+const VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime'];
+const HEIC_TYPES = ['image/heic', 'image/heif', 'image/heic-sequence', 'image/heif-sequence'];
+
+/**
+ * What a picked file is: 'image' | 'video' | 'heic' | 'unsupported'. Decided from the MIME
+ * type; only video falls back to the extension when the type is empty (some systems leave it
+ * blank for .mov/.m4v). Whether the browser can actually decode it is checked by loading it.
+ */
+function classifyMedia({ type = '', name = '' }) {
+  if (HEIC_TYPES.includes(type) || /\.hei[cf]$/i.test(name)) return 'heic';
+  if (IMAGE_TYPES.includes(type)) return 'image';
+  if (VIDEO_TYPES.includes(type)) return 'video';
+  if (type === '' && /\.(mp4|webm|mov|m4v)$/i.test(name)) return 'video';
+  return 'unsupported';
+}
+
+/* ---------- Image export formats ---------- */
+
+const IMAGE_QUALITY = 0.92;
+const IMAGE_FORMATS = {
+  png: { mime: 'image/png', ext: 'png', quality: undefined },
+  jpg: { mime: 'image/jpeg', ext: 'jpg', quality: IMAGE_QUALITY },
+  webp: { mime: 'image/webp', ext: 'webp', quality: IMAGE_QUALITY },
+};
+
+/** canvas.toBlob arguments for an export format key ('png' | 'jpg' | 'webp'); unknown → PNG. */
+function imageFormat(key) {
+  return { ...(IMAGE_FORMATS[key] || IMAGE_FORMATS.png) };
+}
+
+/* ---------- Video export ---------- */
+
+const VIDEO_MAX_SECONDS = 60;
+const VIDEO_MAX_SIDE = 1920;
+
+/**
+ * Which frames an export records. Returns { ok, duration, truncated, frames, times } where
+ * duration is the exported length (capped at maxDuration), frames = ceil(duration × fps) and
+ * times are the frame timestamps i / fps. ok is false for a zero or non-finite duration.
+ */
+function framePlan({ duration, fps, maxDuration = VIDEO_MAX_SECONDS }) {
+  if (!Number.isFinite(duration) || duration <= 0 || !(fps > 0)) {
+    return { ok: false, duration: 0, truncated: false, frames: 0, times: [] };
+  }
+  const len = Math.min(duration, maxDuration);
+  // Tolerate float noise so 2 s × 12 fps is 24 frames, not 25.
+  const frames = Math.max(1, Math.ceil(len * fps - 1e-9));
+  const times = Array.from({ length: frames }, (_, i) => i / fps);
+  return { ok: true, duration: len, truncated: duration > maxDuration, frames, times };
+}
+
+/**
+ * Canvas geometry for video export: pngLayout with the longest side capped at VIDEO_MAX_SIDE,
+ * plus even width and height (most encoders need them). A missing pixel is added to the
+ * right / bottom margin; cells keep their size and the drawing stays at (padding, padding).
+ */
+function videoLayout(opts) {
+  const l = pngLayout({ ...opts, maxSide: VIDEO_MAX_SIDE });
+  return { ...l, width: l.width + (l.width % 2), height: l.height + (l.height % 2) };
+}
+
+/** MediaRecorder types in order of preference: MP4 plays almost everywhere, WebM is the fallback. */
+const RECORDER_FORMATS = [
+  { mimeType: 'video/mp4;codecs=avc1', ext: 'mp4' },
+  { mimeType: 'video/mp4', ext: 'mp4' },
+  { mimeType: 'video/webm;codecs=vp9', ext: 'webm' },
+  { mimeType: 'video/webm;codecs=vp8', ext: 'webm' },
+  { mimeType: 'video/webm', ext: 'webm' },
+];
+
+/** First recorder format isSupported(mimeType) accepts (pass MediaRecorder.isTypeSupported), or null. */
+function pickRecorderFormat(isSupported) {
+  for (const f of RECORDER_FORMATS) {
+    let ok = false;
+    try { ok = !!isSupported(f.mimeType); } catch { ok = false; }
+    if (ok) return { ...f };
+  }
+  return null;
+}
+
 /** The light→dark ramp selected by the options. */
 function rampFor(opts) {
   return opts.charset === 'custom' ? opts.customRamp : CHARSETS[opts.charset];
 }
 
-/** Main entry: sampled grid + options → array of text lines. */
-function convertGrid(sample, opts) {
+/**
+ * Main entry: sampled grid + options → array of text lines.
+ * The grid may carry per-cell r/g/b; they never affect the characters.
+ * range (optional): auto-contrast range from stretchRange/smoothRange; video frames pass a
+ * smoothed one so fades don't flicker. Without it the grid's own range is used.
+ */
+function convertGrid(sample, opts, range) {
   const { alpha, cols, rows } = sample;
-  const values = processGray(sample, opts);
+  const values = processGray(sample, opts, range);
   const ramp = rampFor(opts);
   const edges = opts.edge ? detectEdges(values, alpha, cols, rows, opts.invert, opts.edgeThreshold) : null;
   return mapToChars(values, alpha, cols, rows, ramp, opts.invert, opts.dither, edges, !!opts.edgeOnly);
 }
 
 const api = {
-  CHARSETS, CHAR_ASPECT, BLOCK_FILLS, PNG_MAX_SIDE, PNG_MAX_PIXELS,
+  CHARSETS, CHAR_ASPECT, BLOCK_FILLS, PNG_MAX_SIDE, PNG_MAX_PIXELS, VIDEO_MAX_SECONDS, VIDEO_MAX_SIDE,
   computeRows, convertGrid, rampFor, validateRamp, pngLayout,
+  stretchRange, smoothRange, cellColors, classifyMedia, imageFormat, framePlan, videoLayout, pickRecorderFormat,
 };
 if (typeof module === 'object' && module.exports) module.exports = api;
 else root.Img2txtCore = api;

@@ -84,7 +84,8 @@ body {
 }
 .dropzone:hover, .dropzone.over { border-color: var(--ink); background: #f1efeb; }
 .dropzone:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.dropzone img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.dropzone img, .dropzone video { max-width: 100%; max-height: 100%; object-fit: contain; }
+.dropzone.locked { cursor: not-allowed; opacity: .6; }
 .drop-hint { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; font-size: 13px; color: var(--muted); }
 .drop-hint strong { color: var(--ink); font-size: 15px; }
 .formats { font-size: 11px; letter-spacing: .04em; margin-top: 4px; }
@@ -226,11 +227,33 @@ body {
   font-variant-ligatures: none;
   letter-spacing: 0;
 }
+.color-output { display: block; }
+.stage.dark { background: #000000; }
 .placeholder { margin: 0; color: var(--muted); font-size: 14px; }
+
+/* ---------- Video bar ---------- */
+.video-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.video-transport { display: flex; align-items: center; gap: 10px; flex: 1 1 280px; min-width: 0; }
+.seek { flex: 1; min-width: 80px; accent-color: var(--accent); }
+.time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.video-export { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.video-export .hint, .export-status .hint { margin: 0; }
+.export-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; flex: 1 1 100%; }
+.export-status progress { flex: 1 1 160px; height: 8px; accent-color: var(--accent); }
+.export-status .hint { flex: 1 1 100%; }
+.offscreen-video { position: fixed; left: 0; top: 0; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
 
 /* "Actual size" view: readable font, scroll both ways. */
 .stage.actual { display: block; overflow: auto; }
 .stage.actual .output { width: max-content; }
+.stage.actual .color-output { margin: 0 auto; }
 .stage.actual .placeholder { text-align: center; margin-top: 40px; }
 
 /* ---------- Drag overlay ---------- */
@@ -274,4 +297,9 @@ body {
   .toolbar-actions { width: 100%; }
   .toolbar-actions .btn { flex: 1; }
   .png-group { flex: 1.4; }
+  .png-group .select { flex: none; }
+  .video-transport { flex-basis: 100%; }
+  .video-export { width: 100%; }
+  .video-export .png-group { flex: 1; }
+  .seek { height: 44px; }
 }
