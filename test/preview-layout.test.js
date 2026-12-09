@@ -58,6 +58,7 @@ test('actual: cells follow the base font size and grow in proportion to the zoom
     assert.equal(l.canvasWidth, 100 * expected[zoom]);
     assert.equal(l.zoom, zoom);
     assert.equal(l.reduced, false);
+    assert.equal(l.shrunk, false);
     assert.equal(l.ok, true);
   }
 });
@@ -83,6 +84,7 @@ test('actual: a zoom level that exceeds the canvas limits drops to the largest l
   assert.equal(l.zoom, 2);
   assert.equal(l.cellW, 29);
   assert.equal(l.reduced, true);
+  assert.equal(l.shrunk, false); // still at a zoom step, which the note can name
   assert.equal(l.ok, true);
   assert.ok(within(l));
 });
@@ -93,6 +95,7 @@ test('actual: when even zoom 1 is too big the cell shrinks to the largest whole 
   assert.equal(l.zoom, 1);
   assert.equal(l.cellW, 10);
   assert.equal(l.reduced, true);
+  assert.equal(l.shrunk, true); // smaller than 100%: no zoom step left to name
   assert.equal(l.ok, true);
   assert.ok(within(l));
 });

@@ -45,7 +45,9 @@
   - `imageFormat`、`framePlan`、`videoLayout`、`pickRecorderFormat`：图片格式、视频导出的帧计划、画布尺寸和录制格式
   - `validateRamp(text)`：校验自定义字符集
   - `pngLayout(...)`：计算导出图片（PNG / JPG / WebP）的画布尺寸、格子大小和颜色
-  - `normalizeWidth(value)`、`WIDTH_MIN` / `WIDTH_MAX` / `WIDTH_PRESETS`：宽度的范围、预设和规整（任意输入 → 20～400 的整数）
+  - `previewLayout(...)`：计算页面预览画布的尺寸和格子大小（适应窗口 / 原始大小与缩放，按设备像素取整，超出画布上限时降级）
+  - `atlasChars(lines)`、`blockRect(ch, cellW, cellH)`：字形图集需要的字符，以及方块字符在格子里的整像素矩形
+  - `normalizeWidth(value)`、`WIDTH_MIN` / `WIDTH_MAX` / `WIDTH_PRESETS` / `WIDTH_DEFAULT`：宽度的范围、预设和规整（任意输入 → 20～400 的整数）
 - `app.js`：Canvas 采样、图片与视频绘制、视频播放与录制、界面状态与事件
 - `test/`：转换核心的测试
 
