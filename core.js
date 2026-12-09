@@ -485,7 +485,25 @@ function convertGrid(sample, opts, range) {
   return mapToChars(values, alpha, cols, rows, ramp, opts.invert, opts.dither, edges, !!opts.edgeOnly);
 }
 
+/* ---------- width ---------- */
+
+const WIDTH_MIN = 20;
+const WIDTH_MAX = 400;
+const WIDTH_PRESETS = [60, 100, 150, 200, 300, 400];
+
+const WIDTH_DEFAULT = 100;
+
+/** Any input (string, fraction, out of range) → integer column count in [WIDTH_MIN, WIDTH_MAX];
+ *  anything that isn't a number or numeric string becomes the default, 100. */
+function normalizeWidth(value) {
+  const n = typeof value === 'number' ? value
+    : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+  if (!Number.isFinite(n)) return WIDTH_DEFAULT;
+  return clamp(Math.round(n), WIDTH_MIN, WIDTH_MAX);
+}
+
 const api = {
+  WIDTH_MIN, WIDTH_MAX, WIDTH_PRESETS, normalizeWidth,
   CHARSETS, CHAR_ASPECT, BLOCK_FILLS, PNG_MAX_SIDE, PNG_MAX_PIXELS, VIDEO_MAX_SECONDS, VIDEO_MAX_SIDE,
   computeRows, convertGrid, rampFor, validateRamp, pngLayout,
   stretchRange, smoothRange, cellColors, classifyMedia, imageFormat, framePlan, videoLayout, pickRecorderFormat,

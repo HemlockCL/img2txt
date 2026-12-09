@@ -1,7 +1,7 @@
 'use strict';
 
 const {
-  CHAR_ASPECT, BLOCK_FILLS, PNG_MAX_SIDE, PNG_MAX_PIXELS, VIDEO_MAX_SECONDS,
+  CHAR_ASPECT, BLOCK_FILLS, PNG_MAX_SIDE, PNG_MAX_PIXELS, VIDEO_MAX_SECONDS, VIDEO_MAX_SIDE, normalizeWidth,
   computeRows, convertGrid, rampFor, validateRamp, pngLayout,
   stretchRange, smoothRange, cellColors, classifyMedia, imageFormat, framePlan, videoLayout, pickRecorderFormat,
 } = Img2txtCore;
@@ -28,6 +28,7 @@ const DEFAULTS = {
 
 const MAX_BASE_SIDE = 1600;     // huge images are shrunk to this before anything else
 const PNG_BASE_FONT = 14;       // px at 1×
+const SMALL_CHARS_WIDTH = 300;  // from this width the 1920px video cap makes characters small
 const VIDEO_EXPORT_SCALE = 2;   // video cells are drawn as for a 2× image, shrunk to fit 1920px
 const VIDEO_BITRATE = 8_000_000;
 const ACTUAL_FONT_SIZE = 12;    // px in the "actual size" view
@@ -48,6 +49,7 @@ const STRINGS = {
     dropOverlay: '松开以载入文件',
     convert: '转换',
     widthLabel: '宽度（每行字符数）',
+    widthSlider: '任意宽度',
     charsetLabel: '字符集',
     charsetShort: '短阶梯',
     charsetLong: '长阶梯',
@@ -86,6 +88,7 @@ const STRINGS = {
     exportProgress: '正在导出 {done} / {total} 秒',
     exportForeground: '导出按实时进行，期间请保持本页在前台',
     exportTruncated: '视频超过 {max} 秒，只导出前 {max} 秒',
+    exportSmallChars: '宽度 {cols} 列时，视频最长边限 {max} 像素，字符会比较小',
     exportBackground: '页面切到了后台，导出的视频可能掉帧',
     exportFailed: '导出失败，请重试',
     exportTooBig: '画面太大，无法导出视频',
@@ -123,6 +126,7 @@ const STRINGS = {
     dropOverlay: 'Drop to load the file',
     convert: 'Convert',
     widthLabel: 'Width (characters per line)',
+    widthSlider: 'Any width',
     charsetLabel: 'Character set',
     charsetShort: 'Short',
     charsetLong: 'Long',
@@ -161,6 +165,7 @@ const STRINGS = {
     exportProgress: 'Exporting {done} / {total} s',
     exportForeground: 'Export runs in real time; keep this page in the foreground',
     exportTruncated: 'The video is longer than {max} s; only the first {max} s are exported',
+    exportSmallChars: 'At {cols} columns the video is limited to {max} px on its longest side, so characters will be small',
     exportBackground: 'The page went to the background; the exported video may drop frames',
     exportFailed: 'Export failed. Please try again',
     exportTooBig: 'The drawing is too large to export as video',
@@ -373,6 +378,7 @@ const els = {
   fileInput: $('fileInput'), dropZone: $('dropZone'), preview: $('preview'), video: $('videoPreview'), dropHint: $('dropHint'),
   fileMeta: $('fileMeta'), error: $('error'), convertBtn: $('convertBtn'),
   charsetPreview: $('charsetPreview'), blocksNote: $('blocksNote'),
+  widthRange: $('widthRange'), widthRangeVal: $('widthRangeVal'),
   invert: $('invert'), dither: $('dither'), color: $('color'), resetBtn: $('resetBtn'),
   copyBtn: $('copyBtn'), downloadBtn: $('downloadBtn'), dims: $('dims'),
   stage: $('stage'), output: $('output'), colorOutput: $('colorOutput'), placeholder: $('placeholder'),
@@ -558,6 +564,7 @@ function refreshVideoBar() {
   els.exportFps.disabled = !state.recorderFormat;
   const info = [state.recorderFormat ? t('exportInfo', { fmt: state.recorderFormat.ext.toUpperCase() }) : t('exportUnsupported')];
   if (state.recorderFormat && v.duration > VIDEO_MAX_SECONDS) info.push(t('exportTruncated', { max: VIDEO_MAX_SECONDS }));
+  if (state.recorderFormat && state.opts.width >= SMALL_CHARS_WIDTH) info.push(smallCharsHint(state.opts.width));
   els.exportInfo.textContent = info.join(state.lang === 'zh' ? '；' : '. ');
   if (job) {
     const done = Math.min(job.elapsed, job.plan.duration);
@@ -565,11 +572,14 @@ function refreshVideoBar() {
     els.exportText.textContent = t('exportProgress', { done: done.toFixed(1), total: job.plan.duration.toFixed(1) });
     const hints = [t('exportForeground')];
     if (job.plan.truncated) hints.unshift(t('exportTruncated', { max: VIDEO_MAX_SECONDS }));
+    if (job.cols >= SMALL_CHARS_WIDTH) hints.push(smallCharsHint(job.cols));
     if (job.backgrounded) hints.push(t('exportBackground'));
     els.exportHint.textContent = hints.join(state.lang === 'zh' ? '；' : '. ');
   }
   updateTime();
 }
+
+const smallCharsHint = (cols) => t('exportSmallChars', { cols, max: VIDEO_MAX_SIDE });
 
 function updateTime() {
   const v = els.video;
@@ -601,8 +611,24 @@ function applyLanguage() {
   refreshUI();
 }
 
+/** Show state.opts.width on both width controls: the slider and its value, and the preset
+ *  button with that value checked (none checked when the width isn't a preset). */
+function syncWidthControls() {
+  const w = state.opts.width;
+  els.widthRange.value = String(w);
+  els.widthRangeVal.textContent = String(w);
+  document.querySelectorAll('input[name="width"]').forEach((r) => { r.checked = Number(r.value) === w; });
+}
+
+/** The single entry point for width changes from either control. */
+function setWidth(value) {
+  state.opts.width = normalizeWidth(value);
+  syncWidthControls();
+  if (state.source === 'video') refreshVideoBar();  // the small-characters export hint follows the width
+}
+
 function syncControls() {
-  document.querySelector(`input[name="width"][value="${state.opts.width}"]`).checked = true;
+  syncWidthControls();
   document.querySelector(`input[name="charset"][value="${state.charsetChoice}"]`).checked = true;
   document.querySelector(`input[name="view"][value="${state.view}"]`).checked = true;
   els.customRamp.value = state.customInput;
@@ -900,7 +926,7 @@ async function exportVideo() {
   v.className = 'offscreen-video';
   document.body.appendChild(v);
 
-  const job = { plan, elapsed: 0, canceled: false, failed: false, backgrounded: false, recorder: null, stream: null, finish: null };
+  const job = { plan, cols: opts.width, elapsed: 0, canceled: false, failed: false, backgrounded: false, recorder: null, stream: null, finish: null };
   const wasPlaying = !src.paused;
   state.exporting = job;
   src.pause();
@@ -1042,9 +1068,18 @@ function bindEvents() {
   });
 
   document.querySelectorAll('input[name="width"]').forEach((r) => r.addEventListener('change', () => {
-    state.opts.width = Number(r.value);
+    setWidth(r.value);
     scheduleRender();
   }));
+  // Dragging fires many input events per frame: convert at most once per animation frame, always
+  // with the latest width (render reads state.opts.width when the frame runs).
+  let widthFrame = 0;
+  els.widthRange.addEventListener('input', () => {
+    setWidth(els.widthRange.value);
+    if (!state.converted || widthFrame) return;
+    if (state.source === 'video' && !els.video.paused) return;  // the playing frame loop picks it up
+    widthFrame = requestAnimationFrame(() => { widthFrame = 0; render(); });
+  });
   document.querySelectorAll('input[name="charset"]').forEach((r) => r.addEventListener('change', () => {
     state.charsetChoice = r.value;
     if (r.value === 'custom') { applyCustomRamp(); return; }

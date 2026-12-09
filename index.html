@@ -39,12 +39,19 @@
       </section>
 
       <section class="group">
-        <h2 data-i18n="widthLabel">宽度（每行字符数）</h2>
-        <div class="segmented" role="radiogroup">
+        <h2 id="widthHeading" data-i18n="widthLabel">宽度（每行字符数）</h2>
+        <div class="segmented wrap" role="radiogroup" aria-labelledby="widthHeading">
           <label><input type="radio" name="width" value="60"><span>60</span></label>
           <label><input type="radio" name="width" value="100" checked><span>100</span></label>
           <label><input type="radio" name="width" value="150"><span>150</span></label>
           <label><input type="radio" name="width" value="200"><span>200</span></label>
+          <label><input type="radio" name="width" value="300"><span>300</span></label>
+          <label><input type="radio" name="width" value="400"><span>400</span></label>
+        </div>
+        <div class="slider">
+          <label for="widthRange" data-i18n="widthSlider">任意宽度</label>
+          <output id="widthRangeVal" for="widthRange">100</output>
+          <input id="widthRange" type="range" min="20" max="400" step="1" value="100" data-i18n-label="widthLabel" aria-label="宽度（每行字符数）">
         </div>
       </section>
 
