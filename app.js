@@ -1,7 +1,7 @@
 'use strict';
 
 const {
-  VIDEO_MAX_SECONDS, VIDEO_MAX_SIDE, normalizeWidth,
+  VIDEO_MAX_SECONDS, VIDEO_MAX_SIDE, WIDTH_MIN, WIDTH_MAX, WIDTH_PRESETS, WIDTH_DEFAULT, normalizeWidth,
   computeRows, convertGrid, rampFor, validateRamp, pngLayout, previewLayout, atlasChars, blockRect,
   stretchRange, smoothRange, cellColors, classifyMedia, imageFormat, framePlan, videoLayout, pickRecorderFormat,
 } = Img2txtCore;
@@ -11,7 +11,7 @@ const {
  * ===================================================================== */
 
 const DEFAULTS = {
-  width: 100,
+  width: WIDTH_DEFAULT,
   charset: 'short',
   invert: false,
   dither: false,
@@ -33,6 +33,12 @@ const VIDEO_EXPORT_SCALE = 2;   // video cells are drawn as for a 2× image, shr
 const VIDEO_BITRATE = 8_000_000;
 const ACTUAL_FONT_SIZE = 12;    // px in the "actual size" view
 const FONT_STACK = '"Cascadia Mono", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", "Courier New", monospace';
+const ATLAS_COLS = 16;          // glyph slots per atlas row (keeps the atlas canvas within size limits)
+const ATLAS_CACHE_MAX = 6;      // atlases kept (preview, image export, video export at different sizes)
+
+// Renderer caches (see renderCells)
+let atlasCache = new Map();     // key `${cellW}x${cellH}|${font}|${color}` → { canvas, ctx, slots: Map<char, index> }
+const layers = { color: null, mask: null };  // reusable offscreen layers for colour rendering
 
 /* =====================================================================
  * i18n
@@ -302,10 +308,6 @@ function convertSample(sample, opts, range) {
 
 /* ---------- Glyph-atlas cell renderer ---------- */
 
-const ATLAS_COLS = 16;          // glyph slots per atlas row (keeps the atlas canvas within size limits)
-const ATLAS_CACHE_MAX = 6;      // atlases kept (preview, image export, video export at different sizes)
-let atlasCache = new Map();     // key `${cellW}x${cellH}|${font}|${color}` → { canvas, ctx, slots: Map<char, index> }
-
 /** Drop every atlas (e.g. once the real font has loaded and glyphs would look different). */
 function invalidateAtlases() { atlasCache = new Map(); }
 
@@ -363,8 +365,7 @@ function glyphAtlas(chars, cellW, cellH, font, color) {
   return atlas;
 }
 
-/** Reusable offscreen layers for colour rendering, grown as needed. */
-const layers = { color: null, mask: null };
+/** A reusable offscreen layer for colour rendering, grown as needed and cleared to w × h. */
 function layer(name, w, h) {
   let c = layers[name];
   if (!c || c.width < w || c.height < h) {
@@ -380,7 +381,7 @@ function layer(name, w, h) {
 /**
  * Draw a result onto ctx cell by cell from a glyph atlas. Shared by the preview, image export
  * and video export. Everything lands on whole pixels; the caller fills the background first.
- *   g: { x, y, cellW, cellH, foreground, fontSize? }  (fontSize defaults to cellW / charRatio)
+ *   g: { x, y, cellW, cellH, fontSize, foreground }
  * Black-and-white: glyphs are copied from a foreground-coloured atlas. Colour: per-cell colours
  * are filled on a layer, masked to the glyph shapes with destination-in, then drawn onto ctx.
  * Block characters are filled rectangles (their colour, their opacity), never masked.
@@ -390,7 +391,7 @@ function renderCells(ctx, result, g) {
   const { lines, colors, cols, rows } = result;
   const x0 = Math.round(g.x), y0 = Math.round(g.y);
   const cellW = Math.max(1, Math.round(g.cellW)), cellH = Math.max(1, Math.round(g.cellH));
-  const font = `${g.fontSize || cellW / getCharRatio()}px ${FONT_STACK}`;
+  const font = `${g.fontSize}px ${FONT_STACK}`;
   const atlas = glyphAtlas(atlasChars(lines), cellW, cellH, font, g.foreground);
   const colorOf = (i) => (colors && colors[i]) || g.foreground;
 
@@ -406,8 +407,11 @@ function renderCells(ctx, result, g) {
     gx = 0; gy = 0;
   }
 
-  let current = null;
-  const fill = (c, color) => { if (color !== current) { c.fillStyle = color; current = color; } };
+  // fillStyle setters remember the last colour per context (reading fillStyle back would return
+  // it normalised, so comparing against it rarely matches).
+  const setterFor = (c) => { let current = null; return (color) => { if (color !== current) { c.fillStyle = color; current = color; } }; };
+  const blockFill = setterFor(ctx);
+  const layerFill = colorLayer && setterFor(colorLayer.ctx);
   for (let row = 0; row < lines.length; row++) {
     let col = 0;
     for (const ch of lines[row]) {
@@ -415,7 +419,7 @@ function renderCells(ctx, result, g) {
         const i = row * cols + col;
         const block = blockRect(ch, cellW, cellH);
         if (block) {
-          fill(ctx, colorOf(i));
+          blockFill(colorOf(i));
           ctx.globalAlpha = block.alpha;
           ctx.fillRect(x0 + col * cellW + block.x, y0 + row * cellH + block.y, block.w, block.h);
           ctx.globalAlpha = 1;
@@ -424,9 +428,8 @@ function renderCells(ctx, result, g) {
           glyphCtx.drawImage(atlas.canvas, (slot % ATLAS_COLS) * cellW, Math.floor(slot / ATLAS_COLS) * cellH, cellW, cellH,
             gx + col * cellW, gy + row * cellH, cellW, cellH);
           if (colorLayer) {
-            const cc = colorLayer.ctx, color = colorOf(i);
-            if (cc.fillStyle !== color) cc.fillStyle = color;
-            cc.fillRect(col * cellW, row * cellH, cellW, cellH);
+            layerFill(colorOf(i));
+            colorLayer.ctx.fillRect(col * cellW, row * cellH, cellW, cellH);
           }
         }
       }
@@ -496,7 +499,7 @@ const els = {
   fileInput: $('fileInput'), dropZone: $('dropZone'), preview: $('preview'), video: $('videoPreview'), dropHint: $('dropHint'),
   fileMeta: $('fileMeta'), error: $('error'), convertBtn: $('convertBtn'),
   charsetPreview: $('charsetPreview'), blocksNote: $('blocksNote'),
-  widthRange: $('widthRange'), widthRangeVal: $('widthRangeVal'),
+  widthPresets: $('widthPresets'), widthRange: $('widthRange'), widthRangeVal: $('widthRangeVal'),
   invert: $('invert'), dither: $('dither'), color: $('color'), resetBtn: $('resetBtn'),
   copyBtn: $('copyBtn'), downloadBtn: $('downloadBtn'), dims: $('dims'),
   stage: $('stage'), output: $('output'), zoomNote: $('zoomNote'), placeholder: $('placeholder'),
@@ -624,8 +627,7 @@ function refreshZoomNote() {
   els.zoomNote.hidden = !show;
   if (!show) { els.zoomNote.textContent = ''; return; }
   // Below 100% there is no zoom step left to name: the cells were shrunk to fit the limits.
-  const at100 = Math.max(1, Math.round(getCharRatio() * ACTUAL_FONT_SIZE * (window.devicePixelRatio || 1)));
-  els.zoomNote.textContent = L.cellW < at100 ? t('zoomShrunk') : t('zoomReduced', { zoom: L.zoom * 100 });
+  els.zoomNote.textContent = L.shrunk ? t('zoomShrunk') : t('zoomReduced', { zoom: L.zoom * 100 });
 }
 
 /** Re-layout when the device pixel ratio changes (browser zoom, moving to another screen). */
@@ -737,6 +739,24 @@ function applyLanguage() {
     state.fileLabel = `${t('pasted')} · ${state.fileLabel.split(' · ').pop()}`;
   }
   refreshUI();
+}
+
+/** Build the width controls from core's width domain: one preset button per WIDTH_PRESETS entry,
+ *  and the slider's range. Runs once at boot, before syncControls and bindEvents. */
+function buildWidthControls() {
+  els.widthPresets.replaceChildren(...WIDTH_PRESETS.map((w) => {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'radio';
+    input.name = 'width';
+    input.value = String(w);
+    const span = document.createElement('span');
+    span.textContent = String(w);
+    label.append(input, span);
+    return label;
+  }));
+  els.widthRange.min = String(WIDTH_MIN);
+  els.widthRange.max = String(WIDTH_MAX);
 }
 
 /** Show state.opts.width on both width controls: the slider and its value, and the preset
@@ -1285,6 +1305,7 @@ function bindEvents() {
 /* ---------- Boot ---------- */
 
 state.recorderFormat = detectRecorder();
+buildWidthControls();
 syncControls();
 bindEvents();
 bindVideoEvents(els.video);

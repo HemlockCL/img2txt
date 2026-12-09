@@ -40,18 +40,11 @@
 
       <section class="group">
         <h2 id="widthHeading" data-i18n="widthLabel">宽度（每行字符数）</h2>
-        <div class="segmented wrap" role="radiogroup" aria-labelledby="widthHeading">
-          <label><input type="radio" name="width" value="60"><span>60</span></label>
-          <label><input type="radio" name="width" value="100" checked><span>100</span></label>
-          <label><input type="radio" name="width" value="150"><span>150</span></label>
-          <label><input type="radio" name="width" value="200"><span>200</span></label>
-          <label><input type="radio" name="width" value="300"><span>300</span></label>
-          <label><input type="radio" name="width" value="400"><span>400</span></label>
-        </div>
+        <div id="widthPresets" class="segmented wrap" role="radiogroup" aria-labelledby="widthHeading"></div>
         <div class="slider">
           <label for="widthRange" data-i18n="widthSlider">任意宽度</label>
-          <output id="widthRangeVal" for="widthRange">100</output>
-          <input id="widthRange" type="range" min="20" max="400" step="1" value="100" data-i18n-label="widthLabel" aria-label="宽度（每行字符数）">
+          <output id="widthRangeVal" for="widthRange"></output>
+          <input id="widthRange" type="range" step="1" data-i18n-label="widthLabel" aria-label="宽度（每行字符数）">
         </div>
       </section>
 
@@ -193,8 +186,8 @@
           <span id="exportHint" class="hint"></span>
         </div>
       </div>
-      <p id="pngNote" class="png-note" role="status" hidden></p>
-      <p id="zoomNote" class="png-note" role="status" hidden></p>
+      <p id="pngNote" class="note" role="status" hidden></p>
+      <p id="zoomNote" class="note" role="status" hidden></p>
       <div id="stage" class="stage">
         <canvas id="output" class="output" role="img" hidden></canvas>
         <p id="placeholder" class="placeholder"></p>

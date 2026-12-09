@@ -208,7 +208,7 @@ body {
   color: var(--ink);
 }
 .select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.png-note { margin: 0; padding: 6px 14px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.note { margin: 0; padding: 6px 14px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); }
 
 .stage {
   flex: 1;
@@ -292,7 +292,7 @@ body {
   .segmented span { padding: 12px 4px; font-size: 14px; }
   .segmented.wrap { grid-template-columns: repeat(3, 1fr); }
   .view-toggle span, .zoom-toggle span { padding: 12px 10px; }
-  .zoom-toggle span { min-height: 44px; }
+  .zoom-toggle span, .segmented.wrap span { min-height: 44px; }
   .placeholder { padding: 10px; }
   .check { min-height: 44px; }
   .check input { width: 20px; height: 20px; }
