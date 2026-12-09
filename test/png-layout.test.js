@@ -52,6 +52,19 @@ test('a tall portrait image is reduced below 1× if needed to respect the side l
   assert.equal(l.cellH, 2 * l.cellW);
 });
 
+test('300 and 400 columns export at 1×, 2× and 3×, reduced when over the limits', () => {
+  for (const cols of [300, 400]) {
+    const rows = Math.round(cols * 0.375); // a 4:3 landscape image
+    for (const scale of [1, 2, 3]) {
+      const l = pngLayout({ ...base, cols, rows, scale });
+      assert.equal(l.ok, true, `${cols} cols ${scale}×`);
+      assert.ok(l.width <= PNG_MAX_SIDE && l.height <= PNG_MAX_SIDE && l.width * l.height <= PNG_MAX_PIXELS);
+      if (scale === 1) assert.equal(l.reduced, false, `${cols} cols 1× fits`);
+      if (scale === 3) assert.equal(l.reduced, true, `${cols} cols 3× is too big`);
+    }
+  }
+});
+
 test('custom limits are honoured', () => {
   const l = pngLayout({ ...base, maxSide: 1000, maxPixels: 1e9 });
   assert.ok(l.width <= 1000 && l.height <= 1000);

@@ -29,8 +29,8 @@ Single page, used on desktop or phone. Input by click, drag-and-drop, or Ctrl+V 
 ## Capabilities and Constraints
 
 - Inputs: static JPG, PNG, WebP, BMP; MP4 and WebM video (MOV where the browser decodes it). HEIC gets a message asking the user to convert first. Paste handles images only.
-- Width presets 60 / 100 / 150 / 200 characters; charsets short ramp, long ramp, blocks, or custom (light to dark, at least 2 characters).
-- Invert, dither, colour mode (per-cell average colour; the characters themselves are unchanged), edge mode (with threshold and outline-only), tone sliders with reset, Fit / Actual size view.
+- Width presets 60 / 100 / 150 / 200 / 300 / 400 characters plus a 20–400 slider (presets and slider stay in sync); charsets short ramp, long ramp, blocks, or custom (light to dark, at least 2 characters).
+- Invert, dither, colour mode (per-cell average colour; the characters themselves are unchanged), edge mode (with threshold and outline-only), tone sliders with reset, Fit / Actual size view (Actual size zooms 100–400%); the preview is a canvas drawn on whole device pixels with the same glyphs as the exports.
 - Video: plays the text-art version live (muted, looping) with play / pause / seek; export uses `<video>` + canvas `captureStream` + `MediaRecorder`, no encoder libraries.
 - **Zero dependencies, no build step.** Plain HTML/CSS/JS; `core.js` is a classic script (exposed as `window.Img2txtCore`) so `file://` keeps working. Deployed from the repo root to GitHub Pages.
 - **No persistence.** No localStorage or cookies; every visit starts at defaults.

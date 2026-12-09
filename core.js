@@ -347,6 +347,82 @@ function pngLayout({ cols, rows, invert, scale, charRatio, baseFontSize = 14, ma
   };
 }
 
+/* ---------- Glyph cells ---------- */
+
+/**
+ * The characters that need a glyph in the glyph atlas: every character in the lines except
+ * spaces and BLOCK_FILLS (drawn as rectangles), each once, in first-seen order.
+ */
+function atlasChars(lines) {
+  const seen = new Set();
+  for (const line of lines) {
+    for (const ch of line) {
+      if (ch !== ' ' && !BLOCK_FILLS[ch]) seen.add(ch);
+    }
+  }
+  return [...seen].join('');
+}
+
+/**
+ * Whole-pixel rectangle { x, y, w, h, alpha } of a block character inside a cellW × cellH cell
+ * (edges rounded, so adjacent halves tile without gaps); null if ch is not a block character.
+ */
+function blockRect(ch, cellW, cellH) {
+  const block = BLOCK_FILLS[ch];
+  if (!block) return null;
+  const [fx, fy, fw, fh] = block.rect;
+  const x = Math.round(fx * cellW), y = Math.round(fy * cellH);
+  return { x, y, w: Math.round((fx + fw) * cellW) - x, h: Math.round((fy + fh) * cellH) - y, alpha: block.alpha };
+}
+
+/* ---------- Preview layout ---------- */
+
+/**
+ * Canvas geometry for the on-page preview. Pure arithmetic, no DOM.
+ * Everything is in device pixels: cells are whole pixels with cellH = 2 × cellW, the canvas is
+ * cols·cellW × rows·cellH, and cssWidth/cssHeight = canvas size ÷ dpr so it shows 1:1 (never
+ * scaled up by CSS). Centring the canvas in the leftover space is the caller's job.
+ * view 'fit': the largest cell that fits availWidth × availHeight (CSS px), at least 1; zoom ignored.
+ * view 'actual': cellW = round(charRatio × baseFontSize × zoom × dpr). If that exceeds maxSide or
+ * maxPixels the zoom level drops, then below zoom 1 the cell shrinks to the largest whole size that
+ * fits: reduced is true and zoom is the level actually used; shrunk is true when the cell is smaller
+ * than at zoom 1 (no zoom level to name). ok is false if 1-pixel cells don't fit.
+ */
+function previewLayout({
+  cols, rows, availWidth, availHeight, dpr, charRatio, view, zoom = 1, baseFontSize = 12,
+  maxSide = PNG_MAX_SIDE, maxPixels = PNG_MAX_PIXELS,
+}) {
+  // largest whole cell whose canvas (cols·c × 2·rows·c) stays inside the limits
+  const cap = Math.floor(Math.min(maxSide / cols, maxSide / (2 * rows), Math.sqrt(maxPixels / (cols * 2 * rows))));
+  let cellW, used = 1, reduced = false, shrunk = false;
+  if (view === 'actual') {
+    const cellFor = (z) => Math.max(1, Math.round(charRatio * baseFontSize * z * dpr));
+    used = zoom;
+    while (used > 1 && cellFor(used) > cap) used--;
+    cellW = cellFor(used);
+    if (cellW > cap) cellW = cap;
+    shrunk = cellW < cellFor(1);
+    reduced = used < zoom || shrunk;
+  } else {
+    const wanted = Math.max(1, Math.floor(Math.min(availWidth * dpr / cols, availHeight * dpr / (2 * rows))));
+    cellW = Math.min(wanted, cap);
+  }
+  const canvasWidth = cols * cellW, canvasHeight = rows * 2 * cellW;
+  return {
+    ok: cellW >= 1,
+    cellW,
+    cellH: 2 * cellW,
+    canvasWidth,
+    canvasHeight,
+    cssWidth: canvasWidth / dpr,
+    cssHeight: canvasHeight / dpr,
+    fontSize: cellW / charRatio,
+    zoom: used,
+    reduced,
+    shrunk,
+  };
+}
+
 /* ---------- Colour mode ---------- */
 
 // Colour mode keeps every glyph readable against the background: on white a colour is darkened
@@ -485,9 +561,26 @@ function convertGrid(sample, opts, range) {
   return mapToChars(values, alpha, cols, rows, ramp, opts.invert, opts.dither, edges, !!opts.edgeOnly);
 }
 
+/* ---------- Width ---------- */
+
+const WIDTH_MIN = 20;
+const WIDTH_MAX = 400;
+const WIDTH_PRESETS = [60, 100, 150, 200, 300, 400];
+const WIDTH_DEFAULT = 100;
+
+/** Any input (string, fraction, out of range) → integer column count in [WIDTH_MIN, WIDTH_MAX];
+ *  anything that isn't a number or numeric string becomes the default, 100. */
+function normalizeWidth(value) {
+  const n = typeof value === 'number' ? value
+    : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+  if (!Number.isFinite(n)) return WIDTH_DEFAULT;
+  return clamp(Math.round(n), WIDTH_MIN, WIDTH_MAX);
+}
+
 const api = {
+  WIDTH_MIN, WIDTH_MAX, WIDTH_PRESETS, WIDTH_DEFAULT, normalizeWidth,
   CHARSETS, CHAR_ASPECT, BLOCK_FILLS, PNG_MAX_SIDE, PNG_MAX_PIXELS, VIDEO_MAX_SECONDS, VIDEO_MAX_SIDE,
-  computeRows, convertGrid, rampFor, validateRamp, pngLayout,
+  computeRows, convertGrid, rampFor, validateRamp, pngLayout, previewLayout, atlasChars, blockRect,
   stretchRange, smoothRange, cellColors, classifyMedia, imageFormat, framePlan, videoLayout, pickRecorderFormat,
 };
 if (typeof module === 'object' && module.exports) module.exports = api;

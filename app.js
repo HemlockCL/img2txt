@@ -1,8 +1,8 @@
 'use strict';
 
 const {
-  CHAR_ASPECT, BLOCK_FILLS, PNG_MAX_SIDE, PNG_MAX_PIXELS, VIDEO_MAX_SECONDS,
-  computeRows, convertGrid, rampFor, validateRamp, pngLayout,
+  VIDEO_MAX_SECONDS, VIDEO_MAX_SIDE, WIDTH_MIN, WIDTH_MAX, WIDTH_PRESETS, WIDTH_DEFAULT, normalizeWidth,
+  computeRows, convertGrid, rampFor, validateRamp, pngLayout, previewLayout, atlasChars, blockRect,
   stretchRange, smoothRange, cellColors, classifyMedia, imageFormat, framePlan, videoLayout, pickRecorderFormat,
 } = Img2txtCore;
 
@@ -11,7 +11,7 @@ const {
  * ===================================================================== */
 
 const DEFAULTS = {
-  width: 100,
+  width: WIDTH_DEFAULT,
   charset: 'short',
   invert: false,
   dither: false,
@@ -28,10 +28,17 @@ const DEFAULTS = {
 
 const MAX_BASE_SIDE = 1600;     // huge images are shrunk to this before anything else
 const PNG_BASE_FONT = 14;       // px at 1×
+const SMALL_CHARS_WIDTH = 300;  // from this width the 1920px video cap makes characters small
 const VIDEO_EXPORT_SCALE = 2;   // video cells are drawn as for a 2× image, shrunk to fit 1920px
 const VIDEO_BITRATE = 8_000_000;
 const ACTUAL_FONT_SIZE = 12;    // px in the "actual size" view
 const FONT_STACK = '"Cascadia Mono", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", "Courier New", monospace';
+const ATLAS_COLS = 16;          // glyph slots per atlas row (keeps the atlas canvas within size limits)
+const ATLAS_CACHE_MAX = 6;      // atlases kept (preview, image export, video export at different sizes)
+
+// Renderer caches (see renderCells)
+let atlasCache = new Map();     // key `${cellW}x${cellH}|${font}|${color}` → { canvas, ctx, slots: Map<char, index> }
+const layers = { color: null, mask: null };  // reusable offscreen layers for colour rendering
 
 /* =====================================================================
  * i18n
@@ -48,6 +55,7 @@ const STRINGS = {
     dropOverlay: '松开以载入文件',
     convert: '转换',
     widthLabel: '宽度（每行字符数）',
+    widthSlider: '任意宽度',
     charsetLabel: '字符集',
     charsetShort: '短阶梯',
     charsetLong: '长阶梯',
@@ -66,6 +74,10 @@ const STRINGS = {
     viewFit: '适应窗口',
     viewActual: '原始大小',
     viewLabel: '查看方式',
+    zoomLabel: '缩放',
+    zoomReduced: '画面超出浏览器画布上限，缩放已降为 {zoom}%',
+    zoomShrunk: '画面超出浏览器画布上限，已缩小显示',
+    previewLabel: '字符画预览，{cols} × {rows}',
     downloadImage: '下载图片',
     imageFormatLabel: '图片格式',
     pngScaleLabel: '图片清晰度',
@@ -86,6 +98,7 @@ const STRINGS = {
     exportProgress: '正在导出 {done} / {total} 秒',
     exportForeground: '导出按实时进行，期间请保持本页在前台',
     exportTruncated: '视频超过 {max} 秒，只导出前 {max} 秒',
+    exportSmallChars: '宽度 {cols} 列时，视频最长边限 {max} 像素，字符会比较小',
     exportBackground: '页面切到了后台，导出的视频可能掉帧',
     exportFailed: '导出失败，请重试',
     exportTooBig: '画面太大，无法导出视频',
@@ -123,6 +136,7 @@ const STRINGS = {
     dropOverlay: 'Drop to load the file',
     convert: 'Convert',
     widthLabel: 'Width (characters per line)',
+    widthSlider: 'Any width',
     charsetLabel: 'Character set',
     charsetShort: 'Short',
     charsetLong: 'Long',
@@ -141,6 +155,10 @@ const STRINGS = {
     viewFit: 'Fit',
     viewActual: 'Actual size',
     viewLabel: 'View',
+    zoomLabel: 'Zoom',
+    zoomReduced: 'Too large for the browser canvas; zoom lowered to {zoom}%',
+    zoomShrunk: 'Too large for the browser canvas; shown smaller',
+    previewLabel: 'Text art preview, {cols} × {rows}',
     downloadImage: 'Download image',
     imageFormatLabel: 'Image format',
     pngScaleLabel: 'Image resolution',
@@ -161,6 +179,7 @@ const STRINGS = {
     exportProgress: 'Exporting {done} / {total} s',
     exportForeground: 'Export runs in real time; keep this page in the foreground',
     exportTruncated: 'The video is longer than {max} s; only the first {max} s are exported',
+    exportSmallChars: 'At {cols} columns the video is limited to {max} px on its longest side, so characters will be small',
     exportBackground: 'The page went to the background; the exported video may drop frames',
     exportFailed: 'Export failed. Please try again',
     exportTooBig: 'The drawing is too large to export as video',
@@ -287,41 +306,147 @@ function convertSample(sample, opts, range) {
   };
 }
 
+/* ---------- Glyph-atlas cell renderer ---------- */
+
+/** Drop every atlas (e.g. once the real font has loaded and glyphs would look different). */
+function invalidateAtlases() { atlasCache = new Map(); }
+
+function newCanvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  return c;
+}
+
 /**
- * Draw a result cell by cell (never whole lines) so every glyph sits on the grid. Used by the
- * colour preview, image export and video export. Block characters are filled rectangles.
- * g: { x, y, cellW, cellH, fontSize, foreground }; colours fall back to the foreground.
+ * The glyph atlas for one cell size, font and colour, holding at least the given characters.
+ * Each glyph is drawn once into its own cellW × cellH slot, centred at a whole-pixel position and
+ * clipped to the slot. Missing characters are appended (the atlas grows by rows), so a video
+ * whose frames use new characters extends the atlas instead of rebuilding it.
  */
-function drawCells(ctx, result, g) {
-  const { lines, colors, cols } = result;
-  ctx.font = `${g.fontSize}px ${FONT_STACK}`;
+function glyphAtlas(chars, cellW, cellH, font, color) {
+  const key = `${cellW}x${cellH}|${font}|${color}`;
+  let atlas = atlasCache.get(key);
+  if (atlas) { atlasCache.delete(key); atlasCache.set(key, atlas); } // most recently used last
+  else {
+    atlas = { canvas: null, ctx: null, slots: new Map() };
+    atlasCache.set(key, atlas);
+    if (atlasCache.size > ATLAS_CACHE_MAX) atlasCache.delete(atlasCache.keys().next().value);
+  }
+  const missing = [...chars].filter((ch) => !atlas.slots.has(ch));
+  if (!missing.length) return atlas;
+
+  const total = atlas.slots.size + missing.length;
+  const rowsNeeded = Math.ceil(total / ATLAS_COLS);
+  if (!atlas.canvas || atlas.canvas.height < rowsNeeded * cellH) {
+    const capacityRows = Math.max(rowsNeeded, atlas.canvas ? 2 * (atlas.canvas.height / cellH) : 1);
+    const canvas = newCanvas(ATLAS_COLS * cellW, capacityRows * cellH);
+    const ctx = canvas.getContext('2d');
+    if (atlas.canvas) ctx.drawImage(atlas.canvas, 0, 0);
+    atlas.canvas = canvas;
+    atlas.ctx = ctx;
+  }
+  const ctx = atlas.ctx;
+  ctx.font = font;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  let current = null;
+  ctx.fillStyle = color;
+  for (const ch of missing) {
+    const i = atlas.slots.size;
+    const sx = (i % ATLAS_COLS) * cellW, sy = Math.floor(i / ATLAS_COLS) * cellH;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(sx, sy, cellW, cellH);
+    ctx.clip();
+    ctx.fillText(ch, sx + Math.round(cellW / 2), sy + Math.round(cellH / 2));
+    ctx.restore();
+    atlas.slots.set(ch, i);
+  }
+  return atlas;
+}
+
+/** A reusable offscreen layer for colour rendering, grown as needed and cleared to w × h. */
+function layer(name, w, h) {
+  let c = layers[name];
+  if (!c || c.width < w || c.height < h) {
+    c = layers[name] = newCanvas(Math.max(w, c ? c.width : 0), Math.max(h, c ? c.height : 0));
+  }
+  const ctx = c.getContext('2d');
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+  ctx.clearRect(0, 0, w, h);
+  return { canvas: c, ctx };
+}
+
+/**
+ * Draw a result onto ctx cell by cell from a glyph atlas. Shared by the preview, image export
+ * and video export. Everything lands on whole pixels; the caller fills the background first.
+ *   g: { x, y, cellW, cellH, fontSize, foreground }
+ * Black-and-white: glyphs are copied from a foreground-coloured atlas. Colour: per-cell colours
+ * are filled on a layer, masked to the glyph shapes with destination-in, then drawn onto ctx.
+ * Block characters are filled rectangles (their colour, their opacity), never masked.
+ * Cells without a colour fall back to the foreground.
+ */
+function renderCells(ctx, result, g) {
+  const { lines, colors, cols, rows } = result;
+  const x0 = Math.round(g.x), y0 = Math.round(g.y);
+  const cellW = Math.max(1, Math.round(g.cellW)), cellH = Math.max(1, Math.round(g.cellH));
+  const font = `${g.fontSize}px ${FONT_STACK}`;
+  const atlas = glyphAtlas(atlasChars(lines), cellW, cellH, font, g.foreground);
+  const colorOf = (i) => (colors && colors[i]) || g.foreground;
+
+  ctx.imageSmoothingEnabled = false;
+  // Glyphs go straight onto ctx (black-and-white) or onto the mask layer (colour).
+  let glyphCtx = ctx, gx = x0, gy = y0, colorLayer = null, mask = null;
+  if (colors) {
+    const w = cols * cellW, h = rows * cellH;
+    colorLayer = layer('color', w, h);
+    mask = layer('mask', w, h);
+    mask.ctx.imageSmoothingEnabled = false;
+    glyphCtx = mask.ctx;
+    gx = 0; gy = 0;
+  }
+
+  // fillStyle setters remember the last colour per context (reading fillStyle back would return
+  // it normalised, so comparing against it rarely matches).
+  const setterFor = (c) => { let current = null; return (color) => { if (color !== current) { c.fillStyle = color; current = color; } }; };
+  const blockFill = setterFor(ctx);
+  const layerFill = colorLayer && setterFor(colorLayer.ctx);
   for (let row = 0; row < lines.length; row++) {
-    const y = g.y + row * g.cellH;
     let col = 0;
     for (const ch of lines[row]) {
       if (ch !== ' ') {
-        const color = (colors && colors[row * cols + col]) || g.foreground;
-        if (color !== current) { ctx.fillStyle = color; current = color; }
-        const x = g.x + col * g.cellW;
-        const block = BLOCK_FILLS[ch];
+        const i = row * cols + col;
+        const block = blockRect(ch, cellW, cellH);
         if (block) {
-          const [bx, by, bw, bh] = block.rect;
+          blockFill(colorOf(i));
           ctx.globalAlpha = block.alpha;
-          ctx.fillRect(x + bx * g.cellW, y + by * g.cellH, bw * g.cellW, bh * g.cellH);
+          ctx.fillRect(x0 + col * cellW + block.x, y0 + row * cellH + block.y, block.w, block.h);
           ctx.globalAlpha = 1;
         } else {
-          ctx.fillText(ch, x + g.cellW / 2, y + g.cellH / 2);
+          const slot = atlas.slots.get(ch);
+          glyphCtx.drawImage(atlas.canvas, (slot % ATLAS_COLS) * cellW, Math.floor(slot / ATLAS_COLS) * cellH, cellW, cellH,
+            gx + col * cellW, gy + row * cellH, cellW, cellH);
+          if (colorLayer) {
+            layerFill(colorOf(i));
+            colorLayer.ctx.fillRect(col * cellW, row * cellH, cellW, cellH);
+          }
         }
       }
       col++;
     }
   }
+
+  if (colorLayer) {
+    const w = cols * cellW, h = rows * cellH;
+    colorLayer.ctx.globalCompositeOperation = 'destination-in';
+    colorLayer.ctx.drawImage(mask.canvas, 0, 0, w, h, 0, 0, w, h);
+    colorLayer.ctx.globalCompositeOperation = 'source-over';
+    ctx.drawImage(colorLayer.canvas, 0, 0, w, h, x0, y0, w, h);
+  }
 }
 
-/** Geometry for drawCells from a pngLayout / videoLayout result. */
+/** Geometry for renderCells from a pngLayout / videoLayout result. */
 const cellsOf = (L) => ({ x: L.padding, y: L.padding, cellW: L.cellW, cellH: L.cellH, fontSize: L.fontSize, foreground: L.foreground });
 
 /** A muted, inline (no fullscreen on iOS) video element; autoplay is allowed only when muted. */
@@ -348,6 +473,7 @@ const state = {
   customInput: '',     // raw text of the custom ramp box (memory only, never stored)
   rampError: null,     // i18n key of the custom ramp problem, if any
   view: 'fit',         // 'fit' | 'actual'
+  zoom: 1,             // chosen zoom step of the actual view (1–4), kept while in fit
   pngScale: 2,
   imageFormat: 'png',  // 'png' | 'jpg' | 'webp'
   exportFps: 24,
@@ -362,7 +488,7 @@ const state = {
   cache: null,         // { cols, sample } of the current image
   range: null,         // smoothed auto-contrast range of the playing video
   frameLoop: null,     // token of the running preview loop
-  previewCell: null,   // device-pixel cell width of the colour preview, set by fitOutput
+  preview: null,       // previewLayout of the preview canvas, set by layoutPreview
   recorderFormat: null,
   exporting: null,     // the running video export job
   error: null,
@@ -373,9 +499,10 @@ const els = {
   fileInput: $('fileInput'), dropZone: $('dropZone'), preview: $('preview'), video: $('videoPreview'), dropHint: $('dropHint'),
   fileMeta: $('fileMeta'), error: $('error'), convertBtn: $('convertBtn'),
   charsetPreview: $('charsetPreview'), blocksNote: $('blocksNote'),
+  widthPresets: $('widthPresets'), widthRange: $('widthRange'), widthRangeVal: $('widthRangeVal'),
   invert: $('invert'), dither: $('dither'), color: $('color'), resetBtn: $('resetBtn'),
   copyBtn: $('copyBtn'), downloadBtn: $('downloadBtn'), dims: $('dims'),
-  stage: $('stage'), output: $('output'), colorOutput: $('colorOutput'), placeholder: $('placeholder'),
+  stage: $('stage'), output: $('output'), zoomNote: $('zoomNote'), placeholder: $('placeholder'),
   langToggle: $('langToggle'), dragOverlay: $('dragOverlay'),
   customBox: $('customBox'), customRamp: $('customRamp'), rampError: $('rampError'),
   edge: $('edge'), edgeOnly: $('edgeOnly'), edgeControls: $('edgeControls'), edgeThreshold: $('edgeThreshold'),
@@ -427,21 +554,10 @@ function render() {
   const layoutChanged = !prev || prev.cols !== r.cols || prev.rows !== r.rows || !prev.colors !== !r.colors || prev.invert !== r.invert;
   if (layoutChanged) {
     refreshUI();
-    fitOutput();
+    layoutPreview();
   } else {
-    showResult();
+    paintPreview();
   }
-}
-
-/** Put state.result on screen: text in the <pre>, or the colour canvas. */
-function showResult() {
-  const r = state.result;
-  if (!r) return;
-  if (!r.colors) {
-    els.output.textContent = r.lines.join('\n');
-    return;
-  }
-  drawPreview();
 }
 
 let charRatio = null;
@@ -452,60 +568,78 @@ function measureCharRatio() {
 }
 const getCharRatio = () => charRatio || (charRatio = measureCharRatio());
 
-/** Colour preview: whole-device-pixel cells (so blocks tile), kept within mobile canvas limits. */
-function drawPreview() {
+/**
+ * Size and place the preview canvas from previewLayout, then paint it. The canvas has one canvas
+ * pixel per device pixel (never scaled by CSS) and its top-left corner is snapped to a whole
+ * device pixel, so every cell lands on the device pixel grid. Called when the drawing's size,
+ * the stage size, the device pixel ratio, the view, the zoom or the font changes.
+ */
+function layoutPreview() {
   const r = state.result;
-  const canvas = els.colorOutput;
-  if (!r || !state.previewCell) return;
+  const canvas = els.output;
+  els.stage.classList.toggle('actual', state.view === 'actual');
+  if (!r || canvas.hidden) { state.preview = null; refreshZoomNote(); return; }
   const dpr = window.devicePixelRatio || 1;
-  const { cols, rows } = r;
-  const cssCell = state.previewCell;
-  const wanted = Math.max(1, Math.floor(cssCell * dpr));
-  const cap = Math.floor(Math.min(PNG_MAX_SIDE / cols, PNG_MAX_SIDE / (2 * rows), Math.sqrt(PNG_MAX_PIXELS / (2 * cols * rows))));
-  const cw = Math.max(1, Math.min(wanted, cap));
-  const w = cols * cw, h = rows * 2 * cw;
-  if (canvas.width !== w || canvas.height !== h) {
-    canvas.width = w;
-    canvas.height = h;
+  const style = getComputedStyle(els.stage);
+  const padX = parseFloat(style.paddingLeft), padY = parseFloat(style.paddingTop);
+  const availW = Math.max(1, els.stage.clientWidth - padX - parseFloat(style.paddingRight));
+  const availH = Math.max(1, els.stage.clientHeight - padY - parseFloat(style.paddingBottom));
+  const L = previewLayout({
+    cols: r.cols, rows: r.rows, availWidth: availW, availHeight: availH, dpr,
+    charRatio: getCharRatio(), view: state.view, zoom: state.zoom, baseFontSize: ACTUAL_FONT_SIZE,
+  });
+  state.preview = L;
+  if (canvas.width !== L.canvasWidth || canvas.height !== L.canvasHeight) {
+    canvas.width = L.canvasWidth;
+    canvas.height = L.canvasHeight;
   }
-  // Shown at one canvas pixel per device pixel; only a canvas capped by the size limits is scaled up.
-  const shown = cw < wanted ? cssCell : cw / dpr;
-  canvas.style.width = `${cols * shown}px`;
-  canvas.style.height = `${2 * rows * shown}px`;
-  const ctx = canvas.getContext('2d');
-  const { bg, fg } = colorsFor(r.invert);
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, w, h);
-  drawCells(ctx, r, { x: 0, y: 0, cellW: cw, cellH: 2 * cw, fontSize: cw / getCharRatio(), foreground: fg });
+  canvas.style.width = `${L.cssWidth}px`;
+  canvas.style.height = `${L.cssHeight}px`;
+  // Centre the leftover space (none when a zoomed actual view is larger than the stage), with the
+  // canvas's page position snapped to a whole device pixel.
+  // Document coordinates, so the snap still holds after the page scrolls (narrow screens).
+  const rect = els.stage.getBoundingClientRect();
+  const cx = rect.left + window.scrollX + els.stage.clientLeft + padX;
+  const cy = rect.top + window.scrollY + els.stage.clientTop + padY;
+  const snap = (origin, offset) => Math.round((origin + offset) * dpr) / dpr - origin;
+  canvas.style.marginLeft = `${snap(cx, Math.max(0, (availW - L.cssWidth) / 2))}px`;
+  canvas.style.marginTop = `${snap(cy, Math.max(0, (availH - L.cssHeight) / 2))}px`;
+  refreshZoomNote();
+  paintPreview();
 }
 
-/** Pick a cell size so the whole drawing fits; each cell is 2:1 tall. Then redraw. */
-function fitOutput() {
-  if (!state.result) return;
-  const ratio = getCharRatio();
-  els.stage.classList.toggle('actual', state.view === 'actual');
-  const lineHeight = ratio / CHAR_ASPECT; // in em
-  let size; // font size in CSS px
-  if (state.view === 'actual') {
-    size = ACTUAL_FONT_SIZE;
-  } else {
-    const style = getComputedStyle(els.stage);
-    const availW = els.stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-    const availH = els.stage.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
-    const { cols, rows } = state.result;
-    size = Math.max(1, Math.floor(Math.min(availW / (cols * ratio), availH / (rows * lineHeight)) * 100) / 100);
-  }
-  els.output.style.fontSize = `${size}px`;
-  els.output.style.lineHeight = String(lineHeight);
-  state.previewCell = size * ratio;
-  showResult();
+/** Draw state.result onto the preview canvas at the current layout. Runs on every video frame. */
+function paintPreview() {
+  const r = state.result, L = state.preview;
+  if (!r || els.output.hidden) return;
+  if (!L || L.canvasWidth !== r.cols * L.cellW || L.canvasHeight !== r.rows * L.cellH) { layoutPreview(); return; }
+  const ctx = els.output.getContext('2d');
+  const { bg, fg } = colorsFor(r.invert);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, L.canvasWidth, L.canvasHeight);
+  renderCells(ctx, r, { x: 0, y: 0, cellW: L.cellW, cellH: L.cellH, fontSize: L.fontSize, foreground: fg });
+}
+
+/** The "zoom lowered" line under the toolbar; only the actual view can be reduced. */
+function refreshZoomNote() {
+  const L = state.preview;
+  const show = state.view === 'actual' && !!L && L.reduced;
+  els.zoomNote.hidden = !show;
+  if (!show) { els.zoomNote.textContent = ''; return; }
+  // Below 100% there is no zoom step left to name: the cells were shrunk to fit the limits.
+  els.zoomNote.textContent = L.shrunk ? t('zoomShrunk') : t('zoomReduced', { zoom: L.zoom * 100 });
+}
+
+/** Re-layout when the device pixel ratio changes (browser zoom, moving to another screen). */
+function watchPixelRatio() {
+  matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`)
+    .addEventListener('change', () => { layoutPreview(); watchPixelRatio(); }, { once: true });
 }
 
 function refreshUI() {
   const isVideo = state.source === 'video';
   const hasSource = isVideo || !!state.base;
   const hasResult = state.converted && !!state.result;
-  const colored = hasResult && !!state.result.colors;
   const job = state.exporting;
 
   els.preview.hidden = !(hasSource && !isVideo);
@@ -522,9 +656,11 @@ function refreshUI() {
   els.downloadBtn.disabled = !hasResult;
   els.imageBtn.disabled = !hasResult;
 
-  els.output.hidden = !hasResult || colored;
-  els.colorOutput.hidden = !colored;
-  els.stage.classList.toggle('dark', colored && state.result.invert);
+  els.output.hidden = !hasResult;
+  els.stage.classList.toggle('dark', hasResult && state.result.invert);
+  if (hasResult) els.output.setAttribute('aria-label', t('previewLabel', { cols: state.result.cols, rows: state.result.rows }));
+  document.querySelectorAll('input[name="zoom"]').forEach((el) => { el.disabled = state.view !== 'actual'; });
+  refreshZoomNote();
   els.placeholder.hidden = hasResult;
   els.placeholder.textContent = isVideo ? t('phLoading') : hasSource ? t('phReady') : t('phEmpty');
   els.dims.textContent = hasResult ? t('dims', { cols: state.result.cols, rows: state.result.rows }) : '';
@@ -558,6 +694,7 @@ function refreshVideoBar() {
   els.exportFps.disabled = !state.recorderFormat;
   const info = [state.recorderFormat ? t('exportInfo', { fmt: state.recorderFormat.ext.toUpperCase() }) : t('exportUnsupported')];
   if (state.recorderFormat && v.duration > VIDEO_MAX_SECONDS) info.push(t('exportTruncated', { max: VIDEO_MAX_SECONDS }));
+  if (state.recorderFormat && state.opts.width >= SMALL_CHARS_WIDTH) info.push(smallCharsHint(state.opts.width));
   els.exportInfo.textContent = info.join(state.lang === 'zh' ? '；' : '. ');
   if (job) {
     const done = Math.min(job.elapsed, job.plan.duration);
@@ -565,11 +702,14 @@ function refreshVideoBar() {
     els.exportText.textContent = t('exportProgress', { done: done.toFixed(1), total: job.plan.duration.toFixed(1) });
     const hints = [t('exportForeground')];
     if (job.plan.truncated) hints.unshift(t('exportTruncated', { max: VIDEO_MAX_SECONDS }));
+    if (job.cols >= SMALL_CHARS_WIDTH) hints.push(smallCharsHint(job.cols));
     if (job.backgrounded) hints.push(t('exportBackground'));
     els.exportHint.textContent = hints.join(state.lang === 'zh' ? '；' : '. ');
   }
   updateTime();
 }
+
+const smallCharsHint = (cols) => t('exportSmallChars', { cols, max: VIDEO_MAX_SIDE });
 
 function updateTime() {
   const v = els.video;
@@ -601,10 +741,45 @@ function applyLanguage() {
   refreshUI();
 }
 
+/** Build the width controls from core's width domain: one preset button per WIDTH_PRESETS entry,
+ *  and the slider's range. Runs once at boot, before syncControls and bindEvents. */
+function buildWidthControls() {
+  els.widthPresets.replaceChildren(...WIDTH_PRESETS.map((w) => {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'radio';
+    input.name = 'width';
+    input.value = String(w);
+    const span = document.createElement('span');
+    span.textContent = String(w);
+    label.append(input, span);
+    return label;
+  }));
+  els.widthRange.min = String(WIDTH_MIN);
+  els.widthRange.max = String(WIDTH_MAX);
+}
+
+/** Show state.opts.width on both width controls: the slider and its value, and the preset
+ *  button with that value checked (none checked when the width isn't a preset). */
+function syncWidthControls() {
+  const w = state.opts.width;
+  els.widthRange.value = String(w);
+  els.widthRangeVal.textContent = String(w);
+  document.querySelectorAll('input[name="width"]').forEach((r) => { r.checked = Number(r.value) === w; });
+}
+
+/** The single entry point for width changes from either control. */
+function setWidth(value) {
+  state.opts.width = normalizeWidth(value);
+  syncWidthControls();
+  if (state.source === 'video') refreshVideoBar();  // the small-characters export hint follows the width
+}
+
 function syncControls() {
-  document.querySelector(`input[name="width"][value="${state.opts.width}"]`).checked = true;
+  syncWidthControls();
   document.querySelector(`input[name="charset"][value="${state.charsetChoice}"]`).checked = true;
   document.querySelector(`input[name="view"][value="${state.view}"]`).checked = true;
+  document.querySelector(`input[name="zoom"][value="${state.zoom}"]`).checked = true;
   els.customRamp.value = state.customInput;
   els.invert.checked = state.opts.invert;
   els.dither.checked = state.opts.dither;
@@ -664,7 +839,6 @@ async function loadImage(file, fromPaste) {
   state.result = null;
   state.cache = null;
   state.error = null;
-  els.output.textContent = '';
   refreshUI();
 }
 
@@ -726,7 +900,6 @@ async function loadVideo(file) {
   state.result = null;
   state.range = null;
   state.error = null;
-  els.output.textContent = '';
   refreshUI();
   startFrameLoop(v);
   v.play().catch(() => refreshUI());
@@ -832,7 +1005,7 @@ function renderImage(result, scale) {
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = L.background;
   ctx.fillRect(0, 0, L.width, L.height);
-  drawCells(ctx, result, cellsOf(L));
+  renderCells(ctx, result, cellsOf(L));
   return { layout: L, canvas };
 }
 
@@ -900,7 +1073,7 @@ async function exportVideo() {
   v.className = 'offscreen-video';
   document.body.appendChild(v);
 
-  const job = { plan, elapsed: 0, canceled: false, failed: false, backgrounded: false, recorder: null, stream: null, finish: null };
+  const job = { plan, cols: opts.width, elapsed: 0, canceled: false, failed: false, backgrounded: false, recorder: null, stream: null, finish: null };
   const wasPlaying = !src.paused;
   state.exporting = job;
   src.pause();
@@ -914,7 +1087,7 @@ async function exportVideo() {
     const r = convertSample(sample, opts, range);
     ctx.fillStyle = L.background;
     ctx.fillRect(0, 0, L.width, L.height);
-    drawCells(ctx, r, cellsOf(L));
+    renderCells(ctx, r, cellsOf(L));
   };
 
   const chunks = [];
@@ -1042,9 +1215,18 @@ function bindEvents() {
   });
 
   document.querySelectorAll('input[name="width"]').forEach((r) => r.addEventListener('change', () => {
-    state.opts.width = Number(r.value);
+    setWidth(r.value);
     scheduleRender();
   }));
+  // Dragging fires many input events per frame: convert at most once per animation frame, always
+  // with the latest width (render reads state.opts.width when the frame runs).
+  let widthFrame = 0;
+  els.widthRange.addEventListener('input', () => {
+    setWidth(els.widthRange.value);
+    if (!state.converted || widthFrame) return;
+    if (state.source === 'video' && !els.video.paused) return;  // the playing frame loop picks it up
+    widthFrame = requestAnimationFrame(() => { widthFrame = 0; render(); });
+  });
   document.querySelectorAll('input[name="charset"]').forEach((r) => r.addEventListener('change', () => {
     state.charsetChoice = r.value;
     if (r.value === 'custom') { applyCustomRamp(); return; }
@@ -1064,7 +1246,12 @@ function bindEvents() {
   els.edgeOnly.addEventListener('change', () => { state.opts.edgeOnly = els.edgeOnly.checked; scheduleRender(); });
   document.querySelectorAll('input[name="view"]').forEach((r) => r.addEventListener('change', () => {
     state.view = r.value;
-    fitOutput();
+    refreshUI();
+    layoutPreview();
+  }));
+  document.querySelectorAll('input[name="zoom"]').forEach((r) => r.addEventListener('change', () => {
+    state.zoom = Number(r.value);
+    layoutPreview();
   }));
   els.pngScale.addEventListener('change', () => { state.pngScale = Number(els.pngScale.value); });
   els.imageFormat.addEventListener('change', () => { state.imageFormat = els.imageFormat.value; });
@@ -1111,14 +1298,16 @@ function bindEvents() {
     applyLanguage();
   });
 
-  new ResizeObserver(() => fitOutput()).observe(els.stage);
+  new ResizeObserver(() => layoutPreview()).observe(els.stage);
+  watchPixelRatio();
 }
 
 /* ---------- Boot ---------- */
 
 state.recorderFormat = detectRecorder();
+buildWidthControls();
 syncControls();
 bindEvents();
 bindVideoEvents(els.video);
 applyLanguage();
-if (document.fonts) document.fonts.ready.then(() => { charRatio = measureCharRatio(); fitOutput(); });
+if (document.fonts) document.fonts.ready.then(() => { charRatio = measureCharRatio(); invalidateAtlases(); layoutPreview(); });

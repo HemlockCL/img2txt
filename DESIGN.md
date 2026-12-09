@@ -92,7 +92,6 @@ components:
   stage:
     backgroundColor: "{colors.sheet-white}"
     textColor: "{colors.print-black}"
-    typography: "{typography.mono}"
     padding: "16px"
 ---
 
@@ -145,7 +144,7 @@ A warm, near-monochrome bench where the only colour is functional (focus and err
 **UI Font:** system-ui stack (Segoe UI, PingFang SC, Microsoft YaHei fallbacks)
 **Mono Font:** Cascadia Mono, Consolas, SF Mono, Menlo, DejaVu Sans Mono, Courier New
 
-**Character:** The platform's own sans for the tools, so Chinese and Latin both render natively; a programmer's mono for the art, with kerning, ligatures and letter-spacing switched off so columns hold.
+**Character:** The platform's own sans for the tools, so Chinese and Latin both render natively; a programmer's mono for the art, each glyph drawn into its own whole-pixel cell so columns hold.
 
 ### Hierarchy
 - **Title** (650, 18px): The `img2txt` wordmark only. The tagline beside it is body size in Graphite.
@@ -153,7 +152,7 @@ A warm, near-monochrome bench where the only colour is functional (focus and err
 - **Body** (400, 14px): Checkbox labels, inputs, placeholder text.
 - **Control** (400, 13px): Buttons, segments, slider labels, toolbar text, dimensions.
 - **Caption** (400, 12px, Graphite): Hints under controls, file meta, PNG notes. Format list at 11px with 0.04em tracking.
-- **Mono** (12px for charset samples; the stage sets its own size to fit): The art and character previews.
+- **Mono** (12px for charset samples; on the stage the glyph size follows the cell: the largest whole-pixel cell in Fit, 12px × zoom in Actual size): The art and character previews.
 
 ### Named Rules
 **The Mono Is Material Rule.** Monospace is for glyphs that are the product (the art, charset previews, the custom-ramp input, the logo). Labels and UI copy never switch to mono for flavour.
@@ -208,8 +207,8 @@ The signature selector for width, charset and view.
 - **Hover / drag-over:** border goes Charcoal Ink and fill goes Tray Pressed over 0.15s. Once loaded it shows the image, or the muted looping source video, contained inside the well. During a video export it dims to 60% and stops accepting files.
 
 ### Print stage
-- White field, 16px padding, Print Black mono glyphs with kerning, ligatures and letter-spacing disabled. Fit mode centres; Actual size scrolls. Empty state is a single centred Graphite sentence.
-- Colour mode swaps the text for a canvas drawn cell by cell: each glyph takes the average colour of its source cell (nudged away from the background so it stays visible), on white, or on a Print Black field when Invert is on. The colours come from the picture; the chrome stays monochrome.
+- White field (Print Black when Invert is on), 16px padding. The art is a canvas drawn cell by cell from a glyph atlas, one canvas pixel per device pixel, never scaled by CSS. Fit mode centres it; Actual size scrolls and zooms 100 / 200 / 300 / 400% from a segmented control beside the view toggle (disabled in Fit). Empty state is a single centred Graphite sentence.
+- In colour mode each glyph takes the average colour of its source cell (nudged away from the background so it stays visible), on white, or on a Print Black field when Invert is on. The colours come from the picture; the chrome stays monochrome.
 
 ### Video bar
 - Shown only for a video source, ruled below the toolbar, 8px × 14px. Left: play/pause button, a flexible Charcoal Ink seek slider, tabular Caption time. Right: export button with frame-rate select and a Caption line naming the output format.
@@ -226,7 +225,7 @@ The signature selector for width, charset and view.
 - **Do** mark the chosen option with a solid charcoal fill, as the segmented control and primary button do.
 - **Do** separate regions with a white sheet or a 1px hairline rule.
 - **Do** keep 8px radius on controls and 10px on sheets.
-- **Do** keep monospace output free of kerning, ligatures and letter-spacing.
+- **Do** draw the art one glyph per whole-pixel cell (from the glyph atlas, never as text lines), so columns hold at any zoom.
 - **Do** keep mobile tap targets around 44px and text inputs at 16px or larger.
 - **Do** dim dependent controls as a group (0.45 opacity) while their parent toggle is off.
 
