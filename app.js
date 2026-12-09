@@ -1,8 +1,8 @@
 'use strict';
 
 const {
-  CHAR_ASPECT, BLOCK_FILLS, PNG_MAX_SIDE, PNG_MAX_PIXELS, VIDEO_MAX_SECONDS,
-  computeRows, convertGrid, rampFor, validateRamp, pngLayout,
+  CHAR_ASPECT, PNG_MAX_SIDE, PNG_MAX_PIXELS, VIDEO_MAX_SECONDS,
+  computeRows, convertGrid, rampFor, validateRamp, pngLayout, atlasChars, blockRect,
   stretchRange, smoothRange, cellColors, classifyMedia, imageFormat, framePlan, videoLayout, pickRecorderFormat,
 } = Img2txtCore;
 
@@ -287,41 +287,150 @@ function convertSample(sample, opts, range) {
   };
 }
 
+/* ---------- Glyph-atlas cell renderer ---------- */
+
+const ATLAS_COLS = 16;          // glyph slots per atlas row (keeps the atlas canvas within size limits)
+const ATLAS_CACHE_MAX = 6;      // atlases kept (preview, image export, video export at different sizes)
+let atlasCache = new Map();     // key `${cellW}x${cellH}|${font}|${color}` → { canvas, ctx, slots: Map<char, index> }
+
+/** Drop every atlas (e.g. once the real font has loaded and glyphs would look different). */
+function invalidateAtlases() { atlasCache = new Map(); }
+
+function newCanvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  return c;
+}
+
 /**
- * Draw a result cell by cell (never whole lines) so every glyph sits on the grid. Used by the
- * colour preview, image export and video export. Block characters are filled rectangles.
- * g: { x, y, cellW, cellH, fontSize, foreground }; colours fall back to the foreground.
+ * The glyph atlas for one cell size, font and colour, holding at least the given characters.
+ * Each glyph is drawn once into its own cellW × cellH slot, centred at a whole-pixel position and
+ * clipped to the slot. Missing characters are appended (the atlas grows by rows), so a video
+ * whose frames use new characters extends the atlas instead of rebuilding it.
  */
-function drawCells(ctx, result, g) {
-  const { lines, colors, cols } = result;
-  ctx.font = `${g.fontSize}px ${FONT_STACK}`;
+function glyphAtlas(chars, cellW, cellH, font, color) {
+  const key = `${cellW}x${cellH}|${font}|${color}`;
+  let atlas = atlasCache.get(key);
+  if (atlas) { atlasCache.delete(key); atlasCache.set(key, atlas); } // most recently used last
+  else {
+    atlas = { canvas: null, ctx: null, slots: new Map() };
+    atlasCache.set(key, atlas);
+    if (atlasCache.size > ATLAS_CACHE_MAX) atlasCache.delete(atlasCache.keys().next().value);
+  }
+  const missing = [...chars].filter((ch) => !atlas.slots.has(ch));
+  if (!missing.length) return atlas;
+
+  const total = atlas.slots.size + missing.length;
+  const rowsNeeded = Math.ceil(total / ATLAS_COLS);
+  if (!atlas.canvas || atlas.canvas.height < rowsNeeded * cellH) {
+    const capacityRows = Math.max(rowsNeeded, atlas.canvas ? 2 * (atlas.canvas.height / cellH) : 1);
+    const canvas = newCanvas(ATLAS_COLS * cellW, capacityRows * cellH);
+    const ctx = canvas.getContext('2d');
+    if (atlas.canvas) ctx.drawImage(atlas.canvas, 0, 0);
+    atlas.canvas = canvas;
+    atlas.ctx = ctx;
+  }
+  const ctx = atlas.ctx;
+  ctx.font = font;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
+  ctx.fillStyle = color;
+  for (const ch of missing) {
+    const i = atlas.slots.size;
+    const sx = (i % ATLAS_COLS) * cellW, sy = Math.floor(i / ATLAS_COLS) * cellH;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(sx, sy, cellW, cellH);
+    ctx.clip();
+    ctx.fillText(ch, sx + Math.round(cellW / 2), sy + Math.round(cellH / 2));
+    ctx.restore();
+    atlas.slots.set(ch, i);
+  }
+  return atlas;
+}
+
+/** Reusable offscreen layers for colour rendering, grown as needed. */
+const layers = { color: null, mask: null };
+function layer(name, w, h) {
+  let c = layers[name];
+  if (!c || c.width < w || c.height < h) {
+    c = layers[name] = newCanvas(Math.max(w, c ? c.width : 0), Math.max(h, c ? c.height : 0));
+  }
+  const ctx = c.getContext('2d');
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+  ctx.clearRect(0, 0, w, h);
+  return { canvas: c, ctx };
+}
+
+/**
+ * Draw a result onto ctx cell by cell from a glyph atlas. Shared by the preview, image export
+ * and video export. Everything lands on whole pixels; the caller fills the background first.
+ *   g: { x, y, cellW, cellH, foreground, fontSize? }  (fontSize defaults to cellW / charRatio)
+ * Black-and-white: glyphs are copied from a foreground-coloured atlas. Colour: per-cell colours
+ * are filled on a layer, masked to the glyph shapes with destination-in, then drawn onto ctx.
+ * Block characters are filled rectangles (their colour, their opacity), never masked.
+ * Cells without a colour fall back to the foreground.
+ */
+function renderCells(ctx, result, g) {
+  const { lines, colors, cols, rows } = result;
+  const x0 = Math.round(g.x), y0 = Math.round(g.y);
+  const cellW = Math.max(1, Math.round(g.cellW)), cellH = Math.max(1, Math.round(g.cellH));
+  const font = `${g.fontSize || cellW / getCharRatio()}px ${FONT_STACK}`;
+  const atlas = glyphAtlas(atlasChars(lines), cellW, cellH, font, g.foreground);
+  const colorOf = (i) => (colors && colors[i]) || g.foreground;
+
+  ctx.imageSmoothingEnabled = false;
+  // Glyphs go straight onto ctx (black-and-white) or onto the mask layer (colour).
+  let glyphCtx = ctx, gx = x0, gy = y0, colorLayer = null, mask = null;
+  if (colors) {
+    const w = cols * cellW, h = rows * cellH;
+    colorLayer = layer('color', w, h);
+    mask = layer('mask', w, h);
+    mask.ctx.imageSmoothingEnabled = false;
+    glyphCtx = mask.ctx;
+    gx = 0; gy = 0;
+  }
+
   let current = null;
+  const fill = (c, color) => { if (color !== current) { c.fillStyle = color; current = color; } };
   for (let row = 0; row < lines.length; row++) {
-    const y = g.y + row * g.cellH;
     let col = 0;
     for (const ch of lines[row]) {
       if (ch !== ' ') {
-        const color = (colors && colors[row * cols + col]) || g.foreground;
-        if (color !== current) { ctx.fillStyle = color; current = color; }
-        const x = g.x + col * g.cellW;
-        const block = BLOCK_FILLS[ch];
+        const i = row * cols + col;
+        const block = blockRect(ch, cellW, cellH);
         if (block) {
-          const [bx, by, bw, bh] = block.rect;
+          fill(ctx, colorOf(i));
           ctx.globalAlpha = block.alpha;
-          ctx.fillRect(x + bx * g.cellW, y + by * g.cellH, bw * g.cellW, bh * g.cellH);
+          ctx.fillRect(x0 + col * cellW + block.x, y0 + row * cellH + block.y, block.w, block.h);
           ctx.globalAlpha = 1;
         } else {
-          ctx.fillText(ch, x + g.cellW / 2, y + g.cellH / 2);
+          const slot = atlas.slots.get(ch);
+          glyphCtx.drawImage(atlas.canvas, (slot % ATLAS_COLS) * cellW, Math.floor(slot / ATLAS_COLS) * cellH, cellW, cellH,
+            gx + col * cellW, gy + row * cellH, cellW, cellH);
+          if (colorLayer) {
+            const cc = colorLayer.ctx, color = colorOf(i);
+            if (cc.fillStyle !== color) cc.fillStyle = color;
+            cc.fillRect(col * cellW, row * cellH, cellW, cellH);
+          }
         }
       }
       col++;
     }
   }
+
+  if (colorLayer) {
+    const w = cols * cellW, h = rows * cellH;
+    colorLayer.ctx.globalCompositeOperation = 'destination-in';
+    colorLayer.ctx.drawImage(mask.canvas, 0, 0, w, h, 0, 0, w, h);
+    colorLayer.ctx.globalCompositeOperation = 'source-over';
+    ctx.drawImage(colorLayer.canvas, 0, 0, w, h, x0, y0, w, h);
+  }
 }
 
-/** Geometry for drawCells from a pngLayout / videoLayout result. */
+/** Geometry for renderCells from a pngLayout / videoLayout result. */
 const cellsOf = (L) => ({ x: L.padding, y: L.padding, cellW: L.cellW, cellH: L.cellH, fontSize: L.fontSize, foreground: L.foreground });
 
 /** A muted, inline (no fullscreen on iOS) video element; autoplay is allowed only when muted. */
@@ -476,7 +585,7 @@ function drawPreview() {
   const { bg, fg } = colorsFor(r.invert);
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
-  drawCells(ctx, r, { x: 0, y: 0, cellW: cw, cellH: 2 * cw, fontSize: cw / getCharRatio(), foreground: fg });
+  renderCells(ctx, r, { x: 0, y: 0, cellW: cw, cellH: 2 * cw, fontSize: cw / getCharRatio(), foreground: fg });
 }
 
 /** Pick a cell size so the whole drawing fits; each cell is 2:1 tall. Then redraw. */
@@ -832,7 +941,7 @@ function renderImage(result, scale) {
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = L.background;
   ctx.fillRect(0, 0, L.width, L.height);
-  drawCells(ctx, result, cellsOf(L));
+  renderCells(ctx, result, cellsOf(L));
   return { layout: L, canvas };
 }
 
@@ -914,7 +1023,7 @@ async function exportVideo() {
     const r = convertSample(sample, opts, range);
     ctx.fillStyle = L.background;
     ctx.fillRect(0, 0, L.width, L.height);
-    drawCells(ctx, r, cellsOf(L));
+    renderCells(ctx, r, cellsOf(L));
   };
 
   const chunks = [];
@@ -1121,4 +1230,4 @@ syncControls();
 bindEvents();
 bindVideoEvents(els.video);
 applyLanguage();
-if (document.fonts) document.fonts.ready.then(() => { charRatio = measureCharRatio(); fitOutput(); });
+if (document.fonts) document.fonts.ready.then(() => { charRatio = measureCharRatio(); invalidateAtlases(); fitOutput(); });
