@@ -41,6 +41,18 @@ test('output shape: rows lines, each with cols code points (trailing spaces kept
   }
 });
 
+test('20 and 400 columns: each line is cols wide and the line count follows computeRows', () => {
+  for (const cols of [20, 400]) {
+    const rows = core.computeRows(800, 600, cols);
+    const sample = grid(cols, rows, (x, y) => (x * 7 + y * 3) % 256);
+    for (const opts of [BASE, { ...BASE, charset: 'blocks', dither: true }, { ...BASE, edge: true, edgeOnly: true, edgeThreshold: 40 }]) {
+      const lines = convertGrid(sample, opts);
+      assert.equal(lines.length, rows, `${cols} cols`);
+      for (const l of lines) assert.equal(codepoints(l), cols);
+    }
+  }
+});
+
 /* ---------- custom ramp ---------- */
 
 const split = grid(8, 4, (x) => (x < 4 ? 255 : 0)); // white left, black right

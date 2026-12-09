@@ -100,6 +100,21 @@ test('otherwise it matches the PNG layout (colours, margins, font size)', () => 
   for (const k of ['cellW', 'cellH', 'padding', 'fontSize', 'background', 'foreground', 'scale']) assert.equal(l[k], p[k], k);
 });
 
+test('300 and 400 columns: even sides, longest side at most 1920, whole-pixel 2:1 cells', () => {
+  for (const cols of [300, 400]) {
+    for (const rows of [Math.round(cols * 0.28), Math.round(cols * 0.5), cols]) {
+      const l = videoLayout({ ...base, cols, rows });
+      assert.equal(l.ok, true, `${cols}×${rows}`);
+      assert.equal(l.reduced, true);
+      assert.equal(l.width % 2, 0);
+      assert.equal(l.height % 2, 0);
+      assert.ok(l.width <= 1920 && l.height <= 1920, `${l.width}×${l.height}`);
+      assert.ok(Number.isInteger(l.cellW) && l.cellW >= 1);
+      assert.equal(l.cellH, 2 * l.cellW);
+    }
+  }
+});
+
 test('reports failure when even 1-pixel cells cannot fit', () => {
   assert.equal(videoLayout({ ...base, cols: 200, rows: 1200 }).ok, false);
 });
