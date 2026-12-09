@@ -373,6 +373,51 @@ function pngLayout({ cols, rows, invert, scale, charRatio, baseFontSize = 14, ma
   };
 }
 
+/* ---------- Preview layout ---------- */
+
+/**
+ * Canvas geometry for the on-page preview. Pure arithmetic, no DOM.
+ * Everything is in device pixels: cells are whole pixels with cellH = 2 × cellW, the canvas is
+ * cols·cellW × rows·cellH, and cssWidth/cssHeight = canvas size ÷ dpr so it shows 1:1 (never
+ * scaled up by CSS). Centring the canvas in the leftover space is the caller's job.
+ * view 'fit': the largest cell that fits availWidth × availHeight (CSS px), at least 1; zoom ignored.
+ * view 'actual': cellW = round(charRatio × baseFontSize × zoom × dpr). If that exceeds maxSide or
+ * maxPixels the zoom level drops, then below zoom 1 the cell shrinks to the largest whole size that
+ * fits: reduced is true and zoom is the level actually used. ok is false if 1-pixel cells don't fit.
+ */
+function previewLayout({
+  cols, rows, availWidth, availHeight, dpr, charRatio, view, zoom = 1, baseFontSize = 12,
+  maxSide = PNG_MAX_SIDE, maxPixels = PNG_MAX_PIXELS,
+}) {
+  // largest whole cell whose canvas (cols·c × 2·rows·c) stays inside the limits
+  const cap = Math.floor(Math.min(maxSide / cols, maxSide / (2 * rows), Math.sqrt(maxPixels / (cols * 2 * rows))));
+  let cellW, used = 1, reduced = false;
+  if (view === 'actual') {
+    const cellFor = (z) => Math.max(1, Math.round(charRatio * baseFontSize * z * dpr));
+    used = zoom;
+    while (used > 1 && cellFor(used) > cap) used--;
+    cellW = cellFor(used);
+    if (cellW > cap) cellW = cap;
+    reduced = used < zoom || cellW < cellFor(used);
+  } else {
+    const wanted = Math.max(1, Math.floor(Math.min(availWidth * dpr / cols, availHeight * dpr / (2 * rows))));
+    cellW = Math.min(wanted, cap);
+  }
+  const canvasWidth = cols * cellW, canvasHeight = rows * 2 * cellW;
+  return {
+    ok: cellW >= 1,
+    cellW,
+    cellH: 2 * cellW,
+    canvasWidth,
+    canvasHeight,
+    cssWidth: canvasWidth / dpr,
+    cssHeight: canvasHeight / dpr,
+    fontSize: cellW / charRatio,
+    zoom: used,
+    reduced,
+  };
+}
+
 /* ---------- Colour mode ---------- */
 
 // Colour mode keeps every glyph readable against the background: on white a colour is darkened
@@ -513,7 +558,7 @@ function convertGrid(sample, opts, range) {
 
 const api = {
   CHARSETS, CHAR_ASPECT, BLOCK_FILLS, PNG_MAX_SIDE, PNG_MAX_PIXELS, VIDEO_MAX_SECONDS, VIDEO_MAX_SIDE,
-  computeRows, convertGrid, rampFor, validateRamp, pngLayout, atlasChars, blockRect,
+  computeRows, convertGrid, rampFor, validateRamp, pngLayout, previewLayout, atlasChars, blockRect,
   stretchRange, smoothRange, cellColors, classifyMedia, imageFormat, framePlan, videoLayout, pickRecorderFormat,
 };
 if (typeof module === 'object' && module.exports) module.exports = api;
