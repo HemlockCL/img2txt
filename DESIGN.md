@@ -208,8 +208,8 @@ The signature selector for width, charset and view.
 - **Hover / drag-over:** border goes Charcoal Ink and fill goes Tray Pressed over 0.15s. Once loaded it shows the image, or the muted looping source video, contained inside the well. During a video export it dims to 60% and stops accepting files.
 
 ### Print stage
-- White field, 16px padding, Print Black mono glyphs with kerning, ligatures and letter-spacing disabled. Fit mode centres; Actual size scrolls. Empty state is a single centred Graphite sentence.
-- Colour mode swaps the text for a canvas drawn cell by cell: each glyph takes the average colour of its source cell (nudged away from the background so it stays visible), on white, or on a Print Black field when Invert is on. The colours come from the picture; the chrome stays monochrome.
+- White field (Print Black when Invert is on), 16px padding. The art is a canvas drawn cell by cell from a glyph atlas, one canvas pixel per device pixel, never scaled by CSS. Fit mode centres it; Actual size scrolls and zooms 100 / 200 / 300 / 400% from a segmented control beside the view toggle (disabled in Fit). Empty state is a single centred Graphite sentence.
+- In colour mode each glyph takes the average colour of its source cell (nudged away from the background so it stays visible), on white, or on a Print Black field when Invert is on. The colours come from the picture; the chrome stays monochrome.
 
 ### Video bar
 - Shown only for a video source, ruled below the toolbar, 8px × 14px. Left: play/pause button, a flexible Charcoal Ink seek slider, tabular Caption time. Right: export button with frame-rate select and a Caption line naming the output format.
