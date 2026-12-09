@@ -320,6 +320,32 @@ const BLOCK_FILLS = {
 };
 
 /**
+ * The characters that need a glyph in the glyph atlas: every character in the lines except
+ * spaces and BLOCK_FILLS (drawn as rectangles), each once, in first-seen order.
+ */
+function atlasChars(lines) {
+  const seen = new Set();
+  for (const line of lines) {
+    for (const ch of line) {
+      if (ch !== ' ' && !BLOCK_FILLS[ch]) seen.add(ch);
+    }
+  }
+  return [...seen].join('');
+}
+
+/**
+ * Whole-pixel rectangle { x, y, w, h, alpha } of a block character inside a cellW × cellH cell
+ * (edges rounded, so adjacent halves tile without gaps); null if ch is not a block character.
+ */
+function blockRect(ch, cellW, cellH) {
+  const block = BLOCK_FILLS[ch];
+  if (!block) return null;
+  const [fx, fy, fw, fh] = block.rect;
+  const x = Math.round(fx * cellW), y = Math.round(fy * cellH);
+  return { x, y, w: Math.round((fx + fw) * cellW) - x, h: Math.round((fy + fh) * cellH) - y, alpha: block.alpha };
+}
+
+/**
  * Canvas geometry for exporting the drawing as PNG. Pure arithmetic, no canvas.
  * Cells are whole pixels, cellW = charRatio × baseFontSize × scale and cellH = 2 × cellW
  * (the same 2:1 cell as on the page); the margin is one cell on every side.
@@ -532,7 +558,7 @@ function convertGrid(sample, opts, range) {
 
 const api = {
   CHARSETS, CHAR_ASPECT, BLOCK_FILLS, PNG_MAX_SIDE, PNG_MAX_PIXELS, VIDEO_MAX_SECONDS, VIDEO_MAX_SIDE,
-  computeRows, convertGrid, rampFor, validateRamp, pngLayout, previewLayout,
+  computeRows, convertGrid, rampFor, validateRamp, pngLayout, previewLayout, atlasChars, blockRect,
   stretchRange, smoothRange, cellColors, classifyMedia, imageFormat, framePlan, videoLayout, pickRecorderFormat,
 };
 if (typeof module === 'object' && module.exports) module.exports = api;
